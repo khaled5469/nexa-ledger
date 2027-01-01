@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build23]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 > NexaLedger.apk.gz
+          echo 'bc99ce481ed4432dc3e0925aa786d086ef11ca13c633969d8b67c605ebad59bf  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '5a54c12db6f6c675d32cb65bc1a57f745f76a31aed2781e003f4de942e46c9ca  NexaLedger.apk' | sha256sum -c -
+          gh release create development-23 NexaLedger.apk -R "$GH_REPO" --target 30aa02e763433bd4c8c0130088c770363ddaba85 --title 'NexaLedger development build 23 (0.1.3)' --notes 'Development preview: audited cash corrections retain original records and post linked opposite entries with mandatory correction reason; duplicate reversals rejected. Additive SQLite v4 upgrade and validated v2/v3/v4 restore. All 17 app tests passed. Same signer as Builds 21 and 22; export a verified backup before updating. If upgrading directly from Build 18, verify the old backup outside the app before uninstall if Android rejects update. Sample data only; physical-device and statutory validation pending.' --latest
