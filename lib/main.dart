@@ -7,18 +7,20 @@ import 'reports.dart';
 import 'dashboard.dart';
 import 'backup.dart';
 import 'cash_operations.dart';
+import 'opening_balance.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
-    version: 5, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); }, onCreate: (db, version) async {
+    version: 6, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); }, onCreate: (db, version) async {
       await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
       await migrateLedger(db);
       await migrateCashOperations(db);
       await migrateCashReversals(db);
       await migrateStockCounts(db);
+      await migrateOpeningBalances(db);
     });
   runApp(NexaLedger(db: db));
 }
@@ -115,6 +117,7 @@ class _CompanyHomeState extends State<CompanyHome> {
             ActionChip(avatar:const Icon(Icons.inventory_2_outlined,size:18),label:const Text('Inventory'),onPressed:()=>openModule('Inventory')),
           ]),
           if(dashboard!=null) DashboardOverview(snapshot:dashboard!,onRefresh:refreshDashboard,onInventory:()=>openModule('Inventory'),onReports:openReports),
+          ListTile(leading: const Icon(Icons.playlist_add_check),title:const Text('Opening balances'),subtitle:const Text('One-time setup before first posting'),onTap:()=>openPage(OpeningBalancePage(ledger:Ledger(widget.db)))),
           ListTile(leading: const Icon(Icons.account_balance_wallet_outlined), title: const Text('Cash operations'), subtitle: const Text('Capital, expenses and owner drawings'), onTap: () => openPage(CashOperationsPage(ledger: Ledger(widget.db)))),
           ListTile(leading: const Icon(Icons.backup_outlined), title: const Text('Backup & restore'), onTap: openBackup),
           for (final module in ['Point of Sale','Sales','Purchases','Inventory','Customers','Suppliers','Accounting'])

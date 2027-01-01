@@ -5,8 +5,8 @@ import 'ledger.dart';
 /// Calendar boundaries use local calendar dates, not a fixed 24-hour duration.
 class ReportRange {
   ReportRange(DateTime first, DateTime last)
-    : start = DateTime(first.year, first.month, first.day),
-      endExclusive = DateTime(last.year, last.month, last.day + 1) {
+      : start = DateTime(first.year, first.month, first.day),
+        endExclusive = DateTime(last.year, last.month, last.day + 1) {
     if (!endExclusive.isAfter(start)) {
       throw ArgumentError('Invalid report dates');
     }
@@ -15,9 +15,9 @@ class ReportRange {
   DateTime get last =>
       DateTime(endExclusive.year, endExclusive.month, endExclusive.day - 1);
   factory ReportRange.month(DateTime now) => ReportRange(
-    DateTime(now.year, now.month, 1),
-    DateTime(now.year, now.month + 1, 0),
-  );
+        DateTime(now.year, now.month, 1),
+        DateTime(now.year, now.month + 1, 0),
+      );
   factory ReportRange.year(DateTime now) =>
       ReportRange(DateTime(now.year, 1, 1), DateTime(now.year, 12, 31));
 }
@@ -51,9 +51,11 @@ class ReportSnapshot {
     required this.opening,
     required this.period,
     required this.closing,
-  });
+    BigInt? openingSetupCash,
+  }) : openingSetupCash = openingSetupCash ?? BigInt.zero;
   final AccountTotals opening, period, closing;
-  BigInt get cashMovement => period.balance('1000');
+  final BigInt openingSetupCash;
+  BigInt get cashMovement => period.balance('1000') - openingSetupCash;
 }
 
 /// Read one consistent SQLite snapshot, in bounded pages. Parse timestamps
@@ -71,10 +73,11 @@ Future<ReportSnapshot> readReport(
       period = AccountTotals(),
       closing = AccountTotals();
   var cursor = 0;
+  var openingSetupCash = BigInt.zero;
   while (true) {
     final rows = await tx.rawQuery(
       '''
-        SELECT j.id, j.account, j.debit, j.credit, d.created
+        SELECT j.id, j.account, j.debit, j.credit, d.created, d.kind
         FROM journal j LEFT JOIN documents d ON d.id=j.document_id
         WHERE j.id>? ORDER BY j.id LIMIT 2000
       ''',
@@ -94,10 +97,16 @@ Future<ReportSnapshot> readReport(
         opening.add(account, debit, credit);
       } else {
         period.add(account, debit, credit);
+        if (row['kind'] == 'opening_cash' && account == '1000')
+          openingSetupCash += BigInt.from(debit) - BigInt.from(credit);
       }
     }
   }
-  return ReportSnapshot(opening: opening, period: period, closing: closing);
+  return ReportSnapshot(
+      opening: opening,
+      period: period,
+      closing: closing,
+      openingSetupCash: openingSetupCash);
 }
 
 String reportMoney(BigInt sen) {

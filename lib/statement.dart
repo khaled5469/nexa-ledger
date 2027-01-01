@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'ledger.dart';
+import 'report_data.dart';
 
 class StatementPage extends StatefulWidget {
   const StatementPage({super.key,required this.ledger,required this.partyId,required this.name,required this.customer});
@@ -31,18 +32,17 @@ class _StatementPageState extends State<StatementPage>{
   Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.name)),body:FutureBuilder<List<Map<String,Object?>>>(future:data,builder:(context,snapshot){
     if(snapshot.hasError)return Center(child:Text(snapshot.error.toString()));
     if(!snapshot.hasData)return const Center(child:CircularProgressIndicator());
-    var balance=0;
+    var balance=BigInt.zero;
     final entries=<Widget>[];
     for(final r in snapshot.data!){
-      final charge=r['kind']==(widget.customer?'sale':'purchase');
-      final value=r['total'] as int;
-      balance+=charge?value:-value;
-      entries.add(ListTile(title:Text("${r['kind']} #${r['id']}"),subtitle:Text("${r['created']} · Balance ${money(balance)}"),trailing:Text(money(charge?value:-value))));
+      final change=partyBalanceChange(r,widget.customer);
+      balance+=change;
+      entries.add(ListTile(title:Text("${r['kind']} #${r['id']}"),subtitle:Text("${r['created']} · Balance ${reportMoney(balance)}"),trailing:Text(reportMoney(change))));
     }
     return ListView(padding:const EdgeInsets.all(16),children:[
-      Text('Outstanding: ${money(balance)}',style:Theme.of(context).textTheme.headlineSmall),
+      Text('Outstanding: ${reportMoney(balance)}',style:Theme.of(context).textTheme.headlineSmall),
       TextField(controller:amount,enabled:!busy,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'Payment amount (RM)')),
-      FilledButton(onPressed:busy||balance<=0?null:pay,child:Text(widget.customer?'Record receipt':'Record supplier payment')),
+      FilledButton(onPressed:busy||balance<=BigInt.zero?null:pay,child:Text(widget.customer?'Record receipt':'Record supplier payment')),
       const Divider(),...entries,
     ]);
   }));

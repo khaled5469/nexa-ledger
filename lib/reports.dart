@@ -181,6 +181,7 @@ class _ReportsPageState extends State<ReportsPage> {
                       const Divider(),
                       heading('Cash movement · selected period'),
                       line('Opening cash', s.opening.balance('1000')),
+                      if(s.openingSetupCash!=BigInt.zero)line('Cash brought forward at setup',s.openingSetupCash),
                       line('Net cash movement', s.cashMovement),
                       line('Closing cash', c.balance('1000')),
                       const Divider(),
@@ -209,7 +210,7 @@ class _ReportsPageState extends State<ReportsPage> {
                           ? 'Balance sheet reconciles'
                           : 'WARNING: Balance sheet imbalance'),
                       const Text(
-                          'Cumulative since first posting. Full opening balance import and period closing are not implemented. Not suitable for statutory reporting.'),
+                          'Cumulative since first posting. Opening setup supports cash, customer/supplier balances and stock only. Period closing is not implemented. Not suitable for statutory reporting.'),
                     ]);
               }),
         ]));

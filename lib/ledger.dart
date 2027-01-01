@@ -38,6 +38,43 @@ Future<void> migrateCashReversals(DatabaseExecutor db) async {
 Future<void> migrateStockCounts(DatabaseExecutor db) async {
   await db.execute('CREATE TABLE stock_counts(id INTEGER PRIMARY KEY REFERENCES documents(id), product_id INTEGER NOT NULL REFERENCES products(id), before_qty INTEGER NOT NULL CHECK(before_qty>=0), after_qty INTEGER NOT NULL CHECK(after_qty>=0 AND after_qty!=before_qty), before_value INTEGER NOT NULL CHECK(before_value>=0), after_value INTEGER NOT NULL CHECK(after_value>=0), added_unit_cost INTEGER NOT NULL CHECK(added_unit_cost>=0))');
 }
+// v6: exact carrying value of opening inventory, not a fictitious purchase.
+Future<void> migrateOpeningBalances(DatabaseExecutor db) async {
+  await db.execute('CREATE TABLE opening_stock(id INTEGER PRIMARY KEY REFERENCES documents(id), product_id INTEGER NOT NULL UNIQUE REFERENCES products(id), qty INTEGER NOT NULL CHECK(qty>0), value INTEGER NOT NULL CHECK(value>=0))');
+}
+enum OpeningKind { cash, receivable, payable, inventory }
+String openingDocumentKind(OpeningKind kind)=>'opening_${kind.name}';
+const openingDocumentKinds=['opening_cash','opening_receivable','opening_payable','opening_inventory'];
+class OpeningEntry {
+  const OpeningEntry(this.kind,this.amount,{this.entityId,this.qty=0});
+  final OpeningKind kind;
+  final int amount,qty;
+  final int? entityId;
+}
+class OpeningPlan {
+  OpeningPlan(List<OpeningEntry> entries, String reason):entries=List.unmodifiable(entries),reason=reason.trim(){
+    if(entries.isEmpty||entries.length>1000||this.reason.isEmpty||this.reason.length>250)throw ArgumentError('Add 1–1000 opening entries and a description');
+    final keys=<String>{};
+    var total=BigInt.zero;
+    for(final e in entries){
+      if(e.amount<0||e.amount>9000000000000000||e.kind!=OpeningKind.inventory&&e.amount==0||
+        (e.kind==OpeningKind.cash?e.entityId!=null:(e.entityId==null||e.entityId!<=0))||
+        (e.kind==OpeningKind.inventory?(e.qty<=0||e.qty>100000000):e.qty!=0)||
+        !keys.add('${e.kind.name}:${e.entityId}'))throw ArgumentError('Invalid or duplicate opening entry');
+      total+=BigInt.from(e.amount);
+    }
+    if(total>BigInt.from(9000000000000000))throw ArgumentError('Opening balance limit exceeded');
+  }
+  final List<OpeningEntry> entries;
+  final String reason;
+  BigInt total(OpeningKind kind)=>entries.where((e)=>e.kind==kind).fold(BigInt.zero,(s,e)=>s+BigInt.from(e.amount));
+  BigInt get equity=>total(OpeningKind.cash)+total(OpeningKind.receivable)+total(OpeningKind.inventory)-total(OpeningKind.payable);
+}
+bool partyChargeKind(Object? kind,bool customer)=>customer?(kind=='sale'||kind=='opening_receivable'):(kind=='purchase'||kind=='opening_payable');
+BigInt partyBalanceChange(Map<String,Object?> r,bool customer){
+  final n=BigInt.from(r['total'] as int);
+  return partyChargeKind(r['kind'],customer)?n:r['kind']==(customer?'receipt':'payment')?-n:throw StateError('Unexpected statement entry');
+}
 class StockCountPlan {
   StockCountPlan({required this.beforeQty,required this.beforeValue,required this.afterQty,required this.addedUnitCost}){
     if(beforeQty<0||beforeQty>100000000||afterQty<0||afterQty>100000000||afterQty==beforeQty||
@@ -62,6 +99,33 @@ class TradeLine {
 class Ledger {
   Ledger(this.db);
   final Database db;
+  Future<bool> canPostOpening() async => (await db.query('documents',columns:['id'],limit:1)).isEmpty;
+  Future<List<int>> postOpening(OpeningPlan plan) async => db.transaction((tx)async{
+    if((await tx.query('documents',columns:['id'],limit:1)).isNotEmpty)throw StateError('Opening balances are only available before the first posting');
+    if((await tx.query('products',columns:['id'],where:'qty!=0 OR stock_value!=0',limit:1)).isNotEmpty)throw StateError('Existing stock must be reconciled before opening');
+    final date=DateTime.now().toUtc().toIso8601String(),ids=<int>[];
+    for(final e in plan.entries){
+      final party=e.kind==OpeningKind.receivable||e.kind==OpeningKind.payable;
+      if(party&&(await tx.query('parties',where:'id=? AND kind=?',whereArgs:[e.entityId,e.kind==OpeningKind.receivable?'customer':'supplier'],limit:1)).isEmpty)throw StateError('Opening party is missing or wrong type');
+      if(e.kind==OpeningKind.inventory&&(await tx.query('products',where:'id=?',whereArgs:[e.entityId],limit:1)).isEmpty)throw StateError('Opening product is missing');
+      final id=await tx.insert('documents',{'kind':openingDocumentKind(e.kind),'party_id':party?e.entityId:null,'created':date,'total':e.amount,'credit':party?1:0,'memo':plan.reason});
+      ids.add(id);
+      if(e.kind==OpeningKind.inventory){
+        await tx.insert('opening_stock',{'id':id,'product_id':e.entityId,'qty':e.qty,'value':e.amount});
+        await tx.update('products',{'qty':e.qty,'stock_value':e.amount},where:'id=?',whereArgs:[e.entityId]);
+      }
+      if(e.amount==0)continue;
+      final (debit,credit)=switch(e.kind){
+        OpeningKind.cash=>('1000','3000'),
+        OpeningKind.receivable=>('1100','3000'),
+        OpeningKind.payable=>('3000','2000'),
+        OpeningKind.inventory=>('1200','3000'),
+      };
+      await tx.insert('journal',{'document_id':id,'account':debit,'debit':e.amount,'credit':0});
+      await tx.insert('journal',{'document_id':id,'account':credit,'debit':0,'credit':e.amount});
+    }
+    return ids;
+  });
   Future<int> trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines}) async {
     if (lines.isEmpty || lines.length > 1000 || lines.any((l) => l.qty <= 0 || l.qty > 1000000 || l.price <= 0 || l.price > 999999999)) {
       throw ArgumentError('Invalid transaction lines');
@@ -183,11 +247,10 @@ class Ledger {
     return db.transaction((tx) async {
       final party=(await tx.query('parties',where:'id=?',whereArgs:[partyId])).single;
       final customer=party['kind']=='customer';
-      final tradeKind=customer?'sale':'purchase';
       final paymentKind=customer?'receipt':'payment';
       final rows=await tx.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId]);
-      final outstanding=rows.fold<int>(0,(s,r)=>s+(r['kind']==tradeKind?(r['total'] as int):r['kind']==paymentKind?-(r['total'] as int):0));
-      if(amount>outstanding)throw StateError('Payment exceeds outstanding balance');
+      final outstanding=rows.fold<BigInt>(BigInt.zero,(s,r)=>s+partyBalanceChange(r,customer));
+      if(BigInt.from(amount)>outstanding)throw StateError('Payment exceeds outstanding balance');
       final id=await tx.insert('documents',{'kind':paymentKind,'party_id':partyId,'created':DateTime.now().toUtc().toIso8601String(),'total':amount,'credit':1});
       await tx.insert('journal',{'document_id':id,'account':customer?'1000':'2000','debit':amount,'credit':0});
       await tx.insert('journal',{'document_id':id,'account':customer?'1100':'1000','debit':0,'credit':amount});
