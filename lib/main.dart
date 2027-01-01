@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'ledger.dart';
 import 'business.dart';
+import 'reports.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 
@@ -78,6 +79,7 @@ class _CompanyHomeState extends State<CompanyHome> {
           const Text('Malaysia · MYR'),
           const SizedBox(height: 16),
           const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Development preview — use sample data only.'))),
+          ListTile(leading: const Icon(Icons.assessment_outlined), title: const Text('Financial reports'), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReportsPage(db: widget.db)))),
           for (final module in ['Point of Sale','Sales','Purchases','Inventory','Customers','Suppliers','Accounting'])
             ListTile(leading: const Icon(Icons.chevron_right), title: Text(module), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => BusinessPage(db: widget.db, module: module)))),
         ],
