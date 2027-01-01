@@ -1,0 +1,25 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches:
+      - apk-release-build34
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish verified signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '0f52eb7595d948b2fc537368f592e2218607369163fffe0e81c6ea4d9b698255  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '37548f473b283d7a7b9a3d79cc401947728a8a034b8098afc991b77d8a3cd4fa  NexaLedger.apk' | sha256sum -c -
+          gh release create development-34 NexaLedger.apk -R "$GH_REPO" --target 42dc1b08d742f0719672ff1251f3b54c1a7922a0 --title 'NexaLedger development build 34 (0.1.14)' --notes 'Date-based catalogue, sale and purchase records, date search, dated corrections and stock adjustments; internal IDs and invoice references preserved. Schema 10 additive migration, 67 tests passed. Development preview: export a backup before updating. The comprehensive interface redesign requires separate preview approval and is not included.' --latest
