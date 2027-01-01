@@ -29,7 +29,7 @@ class Ledger {
   Ledger(this.db);
   final Database db;
   Future<int> trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines}) async {
-    if (lines.isEmpty || lines.any((l) => l.qty <= 0 || l.qty > 1000000 || l.price <= 0 || l.price > 999999999)) {
+    if (lines.isEmpty || lines.length > 1000 || lines.any((l) => l.qty <= 0 || l.qty > 1000000 || l.price <= 0 || l.price > 999999999)) {
       throw ArgumentError('Invalid transaction lines');
     }
     if (credit && partyId == null) throw ArgumentError('Credit requires a customer or supplier');
@@ -48,7 +48,7 @@ class Ledger {
         final row = rows.single;
         final qty = row['qty'] as int, value = row['stock_value'] as int;
         if (sale && qty < l.qty) throw StateError('Insufficient stock: ${row['name']}');
-        final cost = sale ? (value * l.qty ~/ qty) : l.qty*l.price;
+        final cost = sale ? ((BigInt.from(value) * BigInt.from(l.qty)) ~/ BigInt.from(qty)).toInt() : l.qty*l.price;
         final newQty = qty + (sale ? -l.qty : l.qty);
         final newValue = value + (sale ? -cost : cost);
         if (newQty > 100000000 || newValue > 9000000000000000) throw StateError('Stock limit exceeded');
