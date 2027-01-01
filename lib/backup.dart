@@ -94,7 +94,7 @@ class _BackupPageState extends State<BackupPage>{
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Backup restored successfully.')));
       Navigator.pop(context,true);
     } catch (_){
-      if(mounted)setState(()=>result=committed?'Backup restored. Return to the home screen to reload the company.':'Restore stopped. Existing records were not replaced. Select an intact NexaLedger v2, v3, v4, v5, v6 or v7 database backup.');
+      if(mounted)setState(()=>result=committed?'Backup restored. Return to the home screen to reload the company.':'Restore stopped. Existing records were not replaced. Select an intact NexaLedger v2, v3, v4, v5, v6, v7 or v8 database backup.');
     } finally {if(mounted)setState(()=>busy=false);}
   }
 

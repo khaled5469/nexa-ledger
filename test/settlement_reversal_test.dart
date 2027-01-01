@@ -25,9 +25,11 @@ void main() {
             await migrateStockCounts(db);
             await migrateOpeningBalances(db);
             if (version >= 7) await migrateSettlementReversals(db);
+            if (version >= 8) await migrateTradeReversals(db);
           },
           onUpgrade: (db, old, next) async {
             if (old < 7 && next >= 7) await migrateSettlementReversals(db);
+            if (old < 8 && next >= 8) await migrateTradeReversals(db);
           },
         ),
       );
@@ -62,7 +64,7 @@ void main() {
   test(
       'receipt and supplier payment reversed exactly; stock, equity and operating result unchanged; original preserved',
       () async {
-    final db = await make(inMemoryDatabasePath, 7);
+    final db = await make(inMemoryDatabasePath, 8);
     try {
       final (c, s, p) = await fixture(db);
       final l = Ledger(db);
@@ -166,7 +168,7 @@ void main() {
   test(
       'wrong party/stale/invalid original/empty reason reject; transaction rollback on journal failure',
       () async {
-    final db = await make(inMemoryDatabasePath, 7);
+    final db = await make(inMemoryDatabasePath, 8);
     try {
       final (c, s, _) = await fixture(db);
       final l = Ledger(db);
@@ -270,7 +272,7 @@ void main() {
             path,
             factory: databaseFactoryFfi,
           ),
-          live = await make('${dir.path}/live.db', 7);
+          live = await make('${dir.path}/live.db', 8);
       try {
         await snapshot.replace(live);
         expect(await live.query('documents'), await db.query('documents'));
@@ -333,7 +335,7 @@ void main() {
   test(
       'later period reversal corrects current cash without rewriting earlier reports',
       () async {
-    final db = await make(inMemoryDatabasePath, 7);
+    final db = await make(inMemoryDatabasePath, 8);
     try {
       final (c, _, _) = await fixture(db);
       final l = Ledger(db),

@@ -22,15 +22,17 @@ void main() {
                 await migrateStockCounts(db);
                 if (version >= 6) await migrateOpeningBalances(db);
                 if (version >= 7) await migrateSettlementReversals(db);
+                if (version >= 8) await migrateTradeReversals(db);
               },
               onUpgrade: (db, old, next) async {
                 if (old < 6 && next>=6) await migrateOpeningBalances(db);
                 if (old < 7 && next>=7) await migrateSettlementReversals(db);
+                if (old < 8 && next>=8) await migrateTradeReversals(db);
               }));
   test(
       'atomic cash/party/stock opening, exact residual cost, no revenue or cash movement from setup',
       () async {
-    final db = await make(inMemoryDatabasePath, 7);
+    final db = await make(inMemoryDatabasePath, 8);
     try {
       final p = await db
           .insert('products', {'sku': 'A', 'name': 'Sample', 'price': 1000});
@@ -81,7 +83,7 @@ void main() {
   test(
       'malformed duplicate, wrong party, partial failure, and stale posting reject',
       () async {
-    final db = await make(inMemoryDatabasePath, 7);
+    final db = await make(inMemoryDatabasePath, 8);
     try {
       final p = await db
           .insert('products', {'sku': 'A', 'name': 'Sample', 'price': 1000});
@@ -163,7 +165,7 @@ void main() {
           .trade(sale: true, credit: false, lines: [TradeLine(p, 1, 90)]);
       final snapshot =
           await RestoreSnapshot.read(path, factory: databaseFactoryFfi);
-      final live = await make('${dir.path}/restored.db', 7);
+      final live = await make('${dir.path}/restored.db', 8);
       try {
         await snapshot.replace(live);
         expect(
@@ -189,7 +191,7 @@ void main() {
   });
   test('zero carrying value stock is supported without invented journal',
       () async {
-    final db = await make(inMemoryDatabasePath, 7);
+    final db = await make(inMemoryDatabasePath, 8);
     try {
       final p = await db
           .insert('products', {'sku': 'FREE', 'name': 'Sample', 'price': 1000});

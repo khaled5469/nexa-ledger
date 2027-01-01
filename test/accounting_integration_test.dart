@@ -7,9 +7,9 @@ void main() {
   sqfliteFfiInit();
   setUp(() async {
     db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath,
-      options: OpenDatabaseOptions(singleInstance:false, version:7,
+      options: OpenDatabaseOptions(singleInstance:false, version:8,
         onConfigure:(db) => db.execute('PRAGMA foreign_keys=ON'),
-        onCreate: (db, version) async {await migrateLedger(db);await migrateCashOperations(db);await migrateCashReversals(db);await migrateStockCounts(db);await migrateOpeningBalances(db);await migrateSettlementReversals(db);}));
+        onCreate: (db, version) async {await migrateLedger(db);await migrateCashOperations(db);await migrateCashReversals(db);await migrateStockCounts(db);await migrateOpeningBalances(db);await migrateSettlementReversals(db);await migrateTradeReversals(db);}));
     ledger = Ledger(db);
   });
   tearDown(() async {await db.close();});

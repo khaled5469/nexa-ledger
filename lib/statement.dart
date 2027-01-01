@@ -179,6 +179,8 @@ class _StatementPageState extends State<StatementPage> {
       'opening_payable': 'Opening payable',
       'receipt_reversal': 'Receipt reversal',
       'payment_reversal': 'Payment reversal',
+      'sale_reversal': 'Sale reversal',
+      'purchase_reversal': 'Purchase reversal',
     };
     return "${labels[row['kind']] ?? row['kind']} #${row['id']}";
   }

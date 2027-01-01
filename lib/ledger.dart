@@ -47,6 +47,13 @@ Future<void> migrateOpeningBalances(DatabaseExecutor db) async {
 Future<void> migrateSettlementReversals(DatabaseExecutor db) async {
   await db.execute('CREATE TABLE settlement_reversals(id INTEGER PRIMARY KEY REFERENCES documents(id), original_id INTEGER NOT NULL UNIQUE REFERENCES documents(id), CHECK(id>original_id))');
 }
+// v8: full trade corrections retain the original lines and cost basis.
+Future<void> migrateTradeReversals(DatabaseExecutor db) async {
+  await db.execute('CREATE TABLE trade_reversals(id INTEGER PRIMARY KEY REFERENCES documents(id), original_id INTEGER NOT NULL UNIQUE REFERENCES documents(id), CHECK(id>original_id))');
+  await db.execute('CREATE INDEX IF NOT EXISTS lines_product_doc ON document_lines(product_id,document_id)');
+  await db.execute('CREATE INDEX IF NOT EXISTS counts_product_doc ON stock_counts(product_id,id)');
+}
+const tradeReversalKinds=['sale_reversal','purchase_reversal'];
 const settlementReversalKinds=['receipt_reversal','payment_reversal'];
 enum OpeningKind { cash, receivable, payable, inventory }
 String openingDocumentKind(OpeningKind kind)=>'opening_${kind.name}';
@@ -79,7 +86,7 @@ class OpeningPlan {
 bool partyChargeKind(Object? kind,bool customer)=>customer?(kind=='sale'||kind=='opening_receivable'||kind=='receipt_reversal'):(kind=='purchase'||kind=='opening_payable'||kind=='payment_reversal');
 BigInt partyBalanceChange(Map<String,Object?> r,bool customer){
   final n=BigInt.from(r['total'] as int);
-  return partyChargeKind(r['kind'],customer)?n:r['kind']==(customer?'receipt':'payment')?-n:throw StateError('Unexpected statement entry');
+  return partyChargeKind(r['kind'],customer)?n:[customer?'receipt':'payment',customer?'sale_reversal':'purchase_reversal'].contains(r['kind'])?-n:throw StateError('Unexpected statement entry');
 }
 class StockCountPlan {
   StockCountPlan({required this.beforeQty,required this.beforeValue,required this.afterQty,required this.addedUnitCost}){
@@ -102,6 +109,22 @@ class TradeLine {
   const TradeLine(this.productId, this.qty, this.price);
   final int productId, qty, price;
 }
+// Trade journals have exactly one nonzero entry per expected account.
+Map<String,BigInt> tradeJournal(bool sale,bool credit,BigInt total,BigInt cost)=>sale?{
+  credit?'1100':'1000':total,'4000':-total,
+  if(cost!=BigInt.zero)'5000':cost,if(cost!=BigInt.zero)'1200':-cost,
+}:{'1200':total,credit?'2000':'1000':-total};
+bool exactJournal(List<Map<String,Object?>> rows,Map<String,BigInt> expected){
+  if(rows.length!=expected.length)return false;
+  final seen=<String>{};
+  for(final r in rows){
+    final account=r['account'],debit=r['debit'],credit=r['credit'];
+    if(account is! String||!seen.add(account)||debit is! int||credit is! int||debit<0||credit<0||(debit==0)==(credit==0)||expected[account]!=BigInt.from(debit)-BigInt.from(credit))return false;
+  }
+  return true;
+}
+bool validStock(BigInt qty,BigInt value)=>qty>=BigInt.zero&&qty<=BigInt.from(100000000)&&value>=BigInt.zero&&value<=BigInt.from(9000000000000000)&&(qty!=BigInt.zero||value==BigInt.zero);
+
 class Ledger {
   Ledger(this.db);
   final Database db;
@@ -172,6 +195,74 @@ class Ledger {
       } else {
         await entry('1200',total,0);
         await entry(credit?'2000':'1000',0,total);
+      }
+      return id;
+    });
+  }
+  Future<List<Map<String,Object?>>> tradeDocuments(bool sale)=>db.rawQuery("""
+    SELECT d.*,p.name AS party_name,c.original_id AS reverses_id,r.id AS reversed_by
+    FROM documents d LEFT JOIN parties p ON p.id=d.party_id
+    LEFT JOIN trade_reversals c ON c.id=d.id
+    LEFT JOIN trade_reversals r ON r.original_id=d.id
+    WHERE d.kind IN (?,?) ORDER BY d.id DESC
+  """,[sale?'sale':'purchase',sale?'sale_reversal':'purchase_reversal']);
+
+  Future<int> reverseTrade({required int originalId,required bool sale,required bool credit,required int? partyId,required int expectedAmount,required String reason}) async {
+    final note=reason.trim();
+    if(originalId<=0||expectedAmount<=0||expectedAmount>9000000000000000||note.isEmpty||note.length>250)throw ArgumentError('A verified amount and correction reason are required');
+    return db.transaction((tx) async {
+      final original=await tx.query('documents',where:'id=? AND kind=?',whereArgs:[originalId,sale?'sale':'purchase']);
+      if(original.length!=1||original.single['total']!=expectedAmount||original.single['party_id']!=partyId||original.single['credit']!=(credit?1:0))throw StateError('Original transaction changed or is invalid');
+      if((await tx.query('trade_reversals',where:'original_id=?',whereArgs:[originalId])).isNotEmpty)throw StateError('Transaction already reversed');
+      if(credit&&partyId==null)throw StateError('Credit party missing');
+      if(partyId!=null&&(await tx.query('parties',where:'id=? AND kind=?',whereArgs:[partyId,sale?'customer':'supplier'])).isEmpty)throw StateError('Trading party missing');
+      if(credit){
+        final rows=await tx.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId],orderBy:'id');
+        var balance=BigInt.zero;
+        for(final r in rows){balance+=partyBalanceChange(r,sale);if(balance<BigInt.zero)throw StateError('Party balance does not reconcile');}
+        if(balance<BigInt.from(expectedAmount))throw StateError('Outstanding balance is too low. Reconcile actual settlements first.');
+      }
+      final lines=await tx.query('document_lines',where:'document_id=?',whereArgs:[originalId],orderBy:'id');
+      if(lines.isEmpty||lines.length>1000)throw StateError('Original transaction lines are missing or invalid');
+      final quantities=<int,BigInt>{},costs=<int,BigInt>{};
+      var total=BigInt.zero,costTotal=BigInt.zero;
+      for(final line in lines){
+        final product=line['product_id'] as int,qty=line['qty'] as int,price=line['unit_price'] as int,cost=line['cost'] as int;
+        if(qty<=0||qty>1000000||price<=0||price>999999999||cost<0||cost>9000000000000000||!sale&&BigInt.from(cost)!=BigInt.from(qty)*BigInt.from(price))throw StateError('Original transaction lines do not reconcile');
+        total+=BigInt.from(qty)*BigInt.from(price);costTotal+=BigInt.from(cost);
+        quantities[product]=(quantities[product]??BigInt.zero)+BigInt.from(qty);
+        costs[product]=(costs[product]??BigInt.zero)+BigInt.from(cost);
+      }
+      if(total!=BigInt.from(expectedAmount))throw StateError('Original transaction total does not reconcile');
+      final expected=tradeJournal(sale,credit,total,costTotal);
+      final entries=await tx.query('journal',where:'document_id=?',whereArgs:[originalId]);
+      if(!exactJournal(entries,expected))throw StateError('Original journal does not reconcile');
+      final changes=<int,(int,int)>{};
+      for(final product in quantities.keys){
+        // Strict latest-touch: never rewrite subsequent moving-average costs.
+        final later=await tx.rawQuery("""
+          SELECT 1 FROM document_lines WHERE product_id=? AND document_id>?
+          UNION ALL SELECT 1 FROM stock_counts WHERE product_id=? AND id>?
+          UNION ALL SELECT 1 FROM opening_stock WHERE product_id=? AND id>?
+          UNION ALL SELECT 1 FROM trade_reversals r JOIN document_lines l ON l.document_id=r.original_id WHERE l.product_id=? AND r.id>?
+          LIMIT 1
+        """,[product,originalId,product,originalId,product,originalId,product,originalId]);
+        if(later.isNotEmpty)throw StateError('Later stock activity exists. A full reversal would change historical stock costing.');
+        final rows=await tx.query('products',where:'id=?',whereArgs:[product]);
+        if(rows.length!=1)throw StateError('Product missing');
+        final beforeQty=BigInt.from(rows.single['qty'] as int),beforeValue=BigInt.from(rows.single['stock_value'] as int);
+        final q=quantities[product]!,v=costs[product]!;
+        final afterQty=beforeQty+(sale?q:-q),afterValue=beforeValue+(sale?v:-v);
+        if(!validStock(beforeQty,beforeValue)||!validStock(afterQty,afterValue))throw StateError('Stock does not reconcile');
+        changes[product]=(afterQty.toInt(),afterValue.toInt());
+      }
+      final id=await tx.insert('documents',{'kind':sale?'sale_reversal':'purchase_reversal','party_id':partyId,'created':DateTime.now().toUtc().toIso8601String(),'total':expectedAmount,'credit':credit?1:0,'memo':note});
+      await tx.insert('trade_reversals',{'id':id,'original_id':originalId});
+      for(final entry in entries){
+        await tx.insert('journal',{'document_id':id,'account':entry['account'],'debit':entry['credit'],'credit':entry['debit']});
+      }
+      for(final change in changes.entries){
+        await tx.update('products',{'qty':change.value.$1,'stock_value':change.value.$2},where:'id=?',whereArgs:[change.key]);
       }
       return id;
     });
@@ -248,10 +339,12 @@ class Ledger {
     ORDER BY d.id DESC
   """);
   Future<List<Map<String,Object?>>> statement(int partyId) => db.rawQuery("""
-    SELECT d.*, correction.original_id AS reverses_id, corrected.id AS reversed_by
+    SELECT d.*, COALESCE(correction.original_id,tc.original_id) AS reverses_id, COALESCE(corrected.id,tr.id) AS reversed_by
     FROM documents d
     LEFT JOIN settlement_reversals correction ON correction.id=d.id
     LEFT JOIN settlement_reversals corrected ON corrected.original_id=d.id
+    LEFT JOIN trade_reversals tc ON tc.id=d.id
+    LEFT JOIN trade_reversals tr ON tr.original_id=d.id
     WHERE d.party_id=? AND d.credit=1 ORDER BY d.id
   """,[partyId]);
   Future<int> reverseSettlement({required int partyId,required int originalId,required int expectedAmount,required String reason}) async {

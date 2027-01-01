@@ -10,7 +10,7 @@ List<Map<String,Object?>> searchBusinessRows(List<Map<String,Object?>> rows,Stri
   final tokens=query.trim().toLowerCase().split(RegExp(r'\s+')).where((t)=>t.isNotEmpty);
   return rows.where((r){
     if(inventory&&outOfStock&&r['qty']!=0)return false;
-    final fields=inventory?[r['name'],r['sku']]:trade?[r['id'],'#${r['id']}',r['created'],r['party_name'],r['credit']==1?'credit':'cash']:[r['name'],r['phone']];
+    final fields=inventory?[r['name'],r['sku']]:trade?[r['id'],'#${r['id']}',r['created'],r['party_name'],r['kind'],r['memo'],r['reverses_id'],r['reversed_by'],r['credit']==1?'credit':'cash']:[r['name'],r['phone']];
     final haystack=fields.where((f)=>f!=null).join(' ').toLowerCase();
     return tokens.every(haystack.contains);
   }).toList(growable:false);
@@ -41,7 +41,7 @@ class _BusinessPageState extends State<BusinessPage> {
   void dispose(){name.dispose();code.dispose();price.dispose();qty.dispose();search.dispose();super.dispose();}
   Future<void> load() async {
     try {
-      final data=accounting?await Ledger(widget.db).balances():inventory?await widget.db.query('products',orderBy:'name'):trade?await widget.db.rawQuery('SELECT d.*, p.name AS party_name FROM documents d LEFT JOIN parties p ON d.party_id=p.id WHERE d.kind=? ORDER BY d.id DESC',[sale?'sale':'purchase']):await widget.db.query('parties',where:'kind=?',whereArgs:[kind],orderBy:'name');
+      final data=accounting?await Ledger(widget.db).balances():inventory?await widget.db.query('products',orderBy:'name'):trade?await Ledger(widget.db).tradeDocuments(sale):await widget.db.query('parties',where:'kind=?',whereArgs:[kind],orderBy:'name');
       final p=await widget.db.query('products',orderBy:'name');
       final a=await widget.db.query('parties',where:'kind=?',whereArgs:[sale?'customer':'supplier'],orderBy:'name');
       if(mounted)setState((){rows=data;products=p;parties=a;});
@@ -54,7 +54,7 @@ class _BusinessPageState extends State<BusinessPage> {
     try{
       if(trade){
         final id=await Ledger(widget.db).trade(sale:sale,credit:credit,partyId:party,lines:List.of(cart));
-        if(mounted)setState(()=>cart.clear());
+        if(mounted)setState((){cart.clear();});
         message('Posted document #$id');
       }else{
         if(name.text.trim().isEmpty)throw ArgumentError('Name required');
@@ -70,6 +70,48 @@ class _BusinessPageState extends State<BusinessPage> {
       await load();
     }catch(e){message(e.toString());}
     finally{if(mounted)setState(()=>busy=false);}
+  }
+  Future<void> reverseTrade(Map<String,Object?> row) async {
+    if(busy||row['kind']!=(sale?'sale':'purchase')||row['reversed_by']!=null)return;
+    final id=row['id'] as int,amount=row['total'] as int;
+    var reason='';
+    final form=GlobalKey<FormState>();
+    setState(()=>busy=true);
+    try{
+      final note=await showDialog<String>(context:context,builder:(context)=>AlertDialog(
+        scrollable:true,title:Text('Reverse ${sale?'sale':'purchase'}?'),
+        content:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          Text("#$id · ${money(amount)}\n${row['party_name']??'No named party'} · ${row['credit']==1?'Credit':'Cash'}\n\nThis posts the full opposite transaction with the original stock cost. The original stays in history. Later stock activity blocks reversal. A credit reversal must not make outstanding negative; receipts/payments are not allocated to individual invoices. Use only for an incorrect posting or actual full reversal. No money is transferred."),
+          TextFormField(key:const Key('trade-correction-reason'),maxLength:250,onChanged:(v)=>reason=v,decoration:const InputDecoration(labelText:'Correction reason'),validator:(v)=>v==null||v.trim().isEmpty?'Reason required':null),
+        ])),
+        actions:[
+          TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),
+          FilledButton(onPressed:(){if(form.currentState!.validate())Navigator.pop(context,reason.trim());},child:const Text('Post reversal')),
+        ],
+      ));
+      if(note==null||!mounted)return;
+      final correction=await Ledger(widget.db).reverseTrade(originalId:id,sale:sale,credit:row['credit']==1,partyId:row['party_id'] as int?,expectedAmount:amount,reason:note);
+      await load();
+      message('Reversal #$correction posted.');
+    }on StateError catch(e){
+      await load();message('${e.message} No records changed.');
+    }catch(_){
+      await load();message('Could not reverse transaction. No records changed.');
+    }finally{if(mounted)setState(()=>busy=false);}
+  }
+  Widget postedTrade(Map<String,Object?> row){
+    final reversed=row['reversed_by']!=null,isReversal=row['reverses_id']!=null;
+    final label=isReversal?'Reversal':'Document';
+    return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text("$label #${row['id']} · ${money(row['total'] as int)}",style:Theme.of(context).textTheme.titleMedium),
+      Text("${row['created']} · ${row['credit']==1?'Credit':'Cash'}${row['party_name']!=null?' · ${row['party_name']}':''}"),
+      if(reversed)Text("Reversed by #${row['reversed_by']}"),
+      if(isReversal)Text("Reverses #${row['reverses_id']} · ${row['memo']}"),
+      if(!reversed&&!isReversal)...[
+        if(sale)OutlinedButton(onPressed:busy?null:()async{try{await shareInvoice(widget.db,row['id'] as int);}catch(e){message(e.toString());}},child:const Text('Share PDF invoice')),
+        OutlinedButton(key:ValueKey("reverse-trade-${row['id']}"),onPressed:busy?null:()=>reverseTrade(row),child:const Text('Reverse transaction')),
+      ],
+    ])));
   }
   void addLine(){
     try{
@@ -112,7 +154,7 @@ class _BusinessPageState extends State<BusinessPage> {
     ],
     for(final r in visibleRows)
       if(accounting)ListTile(title:Text(accounts[r['account']]??r['account'].toString()),subtitle:Text('Debit ${money(r['debit'] as int)} · Credit ${money(r['credit'] as int)}'))
-      else if(trade)ListTile(title:Text("Document #${r['id']} · ${money(r['total'] as int)}"),subtitle:Text("${r['created']} · ${r['credit']==1?'Credit':'Cash'}${r['party_name']!=null?' · ${r['party_name']}':''}"),trailing:sale?IconButton(tooltip:'Share PDF invoice',icon:const Icon(Icons.picture_as_pdf),onPressed:() async {try{await shareInvoice(widget.db,r['id'] as int);}catch(e){message(e.toString());}}):null)
+      else if(trade)postedTrade(r)
       else if(inventory)ListTile(title:Text(r['name'].toString()),subtitle:Text("${r['sku']} · Stock ${r['qty']} · ${money(r['price'] as int)}\nStock value ${money(r['stock_value'] as int)}"),trailing:const Icon(Icons.chevron_right),onTap:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:r['id'] as int)));if(mounted)await load();})
       else ListTile(title:Text(r['name'].toString()),subtitle:Text(r['phone'].toString()),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StatementPage(ledger:Ledger(widget.db),partyId:r['id'] as int,name:r['name'].toString(),customer:kind=='customer')))),
   ]));

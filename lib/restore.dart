@@ -25,8 +25,9 @@ class RestoreSnapshot {
     'stock_counts':['id','product_id','before_qty','after_qty','before_value','after_value','added_unit_cost'],
     'opening_stock':['id','product_id','qty','value'],
     'settlement_reversals':['id','original_id'],
+    'trade_reversals':['id','original_id'],
   };
-  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000};
+  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000};
 
   static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
     final size=await File(path).length();
@@ -34,16 +35,16 @@ class RestoreSnapshot {
     final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
     try {
       final version=await db.getVersion();
-      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6/v7 database backups are supported.');
+      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6/v7/v8 database backups are supported.');
       final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
       final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
-      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')).toSet();
+      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')).toSet();
       if(tableNames.length!=expectedTables.length||!tableNames.containsAll(expectedTables)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
       final integrity=await db.rawQuery('PRAGMA integrity_check');
       if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
       final data=<String,List<Map<String,Object?>>>{};
       for(final entry in columns.entries){
-        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)){data[entry.key]=[];continue;}
+        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)){data[entry.key]=[];continue;}
         final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
         final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
         if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
@@ -77,11 +78,11 @@ class RestoreSnapshot {
     final totals=<Object?,BigInt>{},costs=<Object?,BigInt>{};
     for(final r in docs.values){
       final kind=r['kind'],party=partiesById[r['party_id']];
-      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal','stock_count',...openingDocumentKinds,...settlementReversalKinds].contains(kind)||(kind!='stock_count'&&kind!='opening_inventory'&&!positive(r['total']))||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
+      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal','stock_count',...openingDocumentKinds,...settlementReversalKinds,...tradeReversalKinds].contains(kind)||(kind!='stock_count'&&kind!='opening_inventory'&&!positive(r['total']))||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
       if((kind=='receipt'||kind=='payment'||settlementReversalKinds.contains(kind))&&(r['total'] as int)>999999999)fail();
       if(r['party_id']!=null&&party==null)fail();
-      if(kind=='sale'||kind=='receipt'||kind=='opening_receivable'||kind=='receipt_reversal'){if(party!=null&&party['kind']!='customer')fail();}
-      if(kind=='purchase'||kind=='payment'||kind=='opening_payable'||kind=='payment_reversal'){if(party!=null&&party['kind']!='supplier')fail();}
+      if(kind=='sale'||kind=='receipt'||kind=='opening_receivable'||kind=='receipt_reversal'||kind=='sale_reversal'){if(party!=null&&party['kind']!='customer')fail();}
+      if(kind=='purchase'||kind=='payment'||kind=='opening_payable'||kind=='payment_reversal'||kind=='purchase_reversal'){if(party!=null&&party['kind']!='supplier')fail();}
       if(r['credit']==1&&party==null)fail();
       if((kind=='receipt'||kind=='payment'||kind=='opening_receivable'||kind=='opening_payable'||settlementReversalKinds.contains(kind))&&(r['credit']!=1||party==null))fail();
       if(['capital','drawing','expense','cash_reversal','stock_count','opening_cash','opening_inventory'].contains(kind)&&(r['credit']!=0||party!=null))fail();
@@ -95,6 +96,16 @@ class RestoreSnapshot {
          !text(reversal['memo'])||!settledCorrections.add(link['original_id'])||!settlementById.add(link['id']))fail();
     }
     for(final r in docs.values){if(settlementReversalKinds.contains(r['kind'])&&!settlementById.contains(r['id']))fail();}
+    final tradeById=<Object?,Map<String,Object?>>{},tradeCorrected=<Object?>{};
+    for(final link in tables['trade_reversals']!){
+      final reversal=docs[link['id']],original=docs[link['original_id']];
+      if(version<8||reversal==null||original==null||!positive(link['original_id'])||(link['id'] as int)<=(link['original_id'] as int)||
+         !tradeReversalKinds.contains(reversal['kind'])||original['kind']!=(reversal['kind']=='sale_reversal'?'sale':'purchase')||
+         original['credit']!=reversal['credit']||original['party_id']!=reversal['party_id']||reversal['total']!=original['total']||
+         !text(reversal['memo'])||!tradeCorrected.add(link['original_id']))fail();
+      tradeById[link['id']]=original;
+    }
+    for(final r in docs.values){if(tradeReversalKinds.contains(r['kind'])&&!tradeById.containsKey(r['id']))fail();}
     final openingStock=<Object?,Map<String,Object?>>{};
     for(final row in tables['opening_stock']!){
       final doc=docs[row['id']];
@@ -162,7 +173,7 @@ class RestoreSnapshot {
     }
     // Replay the complete product sequence from zero opening stock. No
     // cross-product value shifting or fabricated quantity/count is accepted.
-    final qtyByProduct=<Object?,BigInt>{},valueByProduct=<Object?,BigInt>{};
+    final qtyByProduct=<Object?,BigInt>{},valueByProduct=<Object?,BigInt>{},lastTouch=<Object?,Object?>{};
     for(final doc in docs.values){
       for(final line in linesByDoc[doc['id']]??const <Map<String,Object?>>[]){
         final product=line['product_id'],qty=qtyByProduct[product]??BigInt.zero,value=valueByProduct[product]??BigInt.zero;
@@ -173,12 +184,13 @@ class RestoreSnapshot {
         }else{
           qtyByProduct[product]=qty+n;valueByProduct[product]=value+cost;
         }
+        lastTouch[product]=doc['id'];
       }
       final initial=openingStock[doc['id']];
       if(initial!=null){
         final product=initial['product_id'];
         if((qtyByProduct[product]??BigInt.zero)!=BigInt.zero||(valueByProduct[product]??BigInt.zero)!=BigInt.zero)fail();
-        qtyByProduct[product]=BigInt.from(initial['qty'] as int);valueByProduct[product]=BigInt.from(initial['value'] as int);
+        qtyByProduct[product]=BigInt.from(initial['qty'] as int);valueByProduct[product]=BigInt.from(initial['value'] as int);lastTouch[product]=doc['id'];
       }
       final count=countById[doc['id']];
       if(count!=null){
@@ -186,7 +198,26 @@ class RestoreSnapshot {
         if((qtyByProduct[product]??BigInt.zero)!=BigInt.from(count['before_qty'] as int)||
           (valueByProduct[product]??BigInt.zero)!=BigInt.from(count['before_value'] as int))fail();
         qtyByProduct[product]=BigInt.from(count['after_qty'] as int);
-        valueByProduct[product]=BigInt.from(count['after_value'] as int);
+        valueByProduct[product]=BigInt.from(count['after_value'] as int);lastTouch[product]=doc['id'];
+      }
+      final original=tradeById[doc['id']];
+      if(original!=null){
+        final lines=linesByDoc[original['id']];
+        if(lines==null||lines.isEmpty||lines.length>1000)fail();
+        final products=<Object?>{};
+        final sale=original['kind']=='sale';
+        for(final line in lines){
+          final product=line['product_id'];
+          if(lastTouch[product]!=original['id'])fail();
+          final q=BigInt.from(line['qty'] as int),v=BigInt.from(line['cost'] as int);
+          qtyByProduct[product]=qtyByProduct[product]!+(sale?q:-q);
+          valueByProduct[product]=valueByProduct[product]!+(sale?v:-v);
+          products.add(product);
+        }
+        for(final product in products){
+          if(!validStock(qtyByProduct[product]!,valueByProduct[product]!))fail();
+          lastTouch[product]=doc['id'];
+        }
       }
     }
     for(final product in productsById.values){
@@ -194,10 +225,11 @@ class RestoreSnapshot {
         (valueByProduct[product['id']]??BigInt.zero)!=BigInt.from(product['stock_value'] as int))fail();
     }
     // Each document must have precisely the same net accounts as the posting rules.
-    final journals=<Object?,Map<String,BigInt>>{},settlementJournalRows=<Object?,int>{};
+    final journals=<Object?,Map<String,BigInt>>{},settlementJournalRows=<Object?,int>{},tradeJournalRows=<Object?,List<Map<String,Object?>>>{};
     for(final r in tables['journal']!){
       if(!docs.containsKey(r['document_id'])||!natural(r['debit'])||!natural(r['credit'])||(r['debit']!=0&&r['credit']!=0)||(r['debit']==0&&r['credit']==0)||!text(r['account'],max:10))fail();
       final doc=docs[r['document_id']]!,kind=doc['kind'];
+      if(tradeById.containsKey(r['document_id'])||tradeCorrected.contains(r['document_id']))tradeJournalRows.putIfAbsent(r['document_id'],()=>[]).add(r);
       if(kind=='receipt'||kind=='payment'||settlementReversalKinds.contains(kind)){
         if((r['debit']==0?r['credit']:r['debit'])!=doc['total'])fail();
         settlementJournalRows[r['document_id']]=(settlementJournalRows[r['document_id']]??0)+1;
@@ -215,6 +247,12 @@ class RestoreSnapshot {
       switch(r['kind']){
         case 'sale': e(r['credit']==1?'1100':'1000',n);e('4000',-n);e('5000',cost);e('1200',-cost);break;
         case 'purchase': e('1200',n);e(r['credit']==1?'2000':'1000',-n);break;
+        case 'sale_reversal': case 'purchase_reversal':
+          final original=tradeById[key]!;
+          final source=tradeJournal(original['kind']=='sale',r['credit']==1,n,costs[original['id']]??BigInt.zero);
+          for(final entry in source.entries){e(entry.key,-entry.value);}
+          if(!exactJournal(tradeJournalRows[original['id']]??[],source)||!exactJournal(tradeJournalRows[key]??[],expected))fail();
+          break;
         case 'receipt': e('1000',n);e('1100',-n);break;
         case 'payment': e('2000',n);e('1000',-n);break;
         case 'receipt_reversal': e('1100',n);e('1000',-n);break;

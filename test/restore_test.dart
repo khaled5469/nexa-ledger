@@ -10,7 +10,7 @@ void main(){
  tearDown(() async {await dir.delete(recursive:true);});
  Future<Database> make(String path,int version) => databaseFactoryFfi.openDatabase(path,options:OpenDatabaseOptions(version:version,singleInstance:false,onConfigure:(db)=>db.execute('PRAGMA foreign_keys=ON'),onCreate:(db,_)async{
   await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
-  await migrateLedger(db);if(version>=3)await migrateCashOperations(db);if(version>=4)await migrateCashReversals(db);if(version>=5)await migrateStockCounts(db);if(version>=6)await migrateOpeningBalances(db);if(version>=7)await migrateSettlementReversals(db);
+  await migrateLedger(db);if(version>=3)await migrateCashOperations(db);if(version>=4)await migrateCashReversals(db);if(version>=5)await migrateStockCounts(db);if(version>=6)await migrateOpeningBalances(db);if(version>=7)await migrateSettlementReversals(db);if(version>=8)await migrateTradeReversals(db);
  }));
  Future<String> oldFixture({bool corrupt=false}) async {
   final path='${dir.path}/old.db',source=await make(path,2);
@@ -27,11 +27,11 @@ void main(){
   }finally{await source.close();}
   return path;
  }
- test('v2 backup restored atomically into v7 preserving ids, stock and journal; subsequent cash post works',()async{
+ test('v2 backup restored atomically into v8 preserving ids, stock and journal; subsequent cash post works',()async{
   final path=await oldFixture();
   final data=await RestoreSnapshot.read(path,factory:databaseFactoryFfi);
   expect(data.company,'Fixture Old');expect(data.documents,3);expect(data.products,1);
-  final live=await make('${dir.path}/live.db',7);
+  final live=await make('${dir.path}/live.db',8);
   try{
    await live.insert('company',{'id':1,'name':'Before'});
    await Ledger(live).recordCash(operation:CashOperation.ownerContribution,amount:123,memo:'Existing data');
@@ -55,7 +55,7 @@ void main(){
    await ledger.recordCash(operation:CashOperation.expense,amount:2500,memo:'Utilities');
    await ledger.recordCash(operation:CashOperation.ownerWithdrawal,amount:500,memo:'Drawing');
   }finally{await source.close();}
-  final data=await RestoreSnapshot.read(path,factory:databaseFactoryFfi),live=await make('${dir.path}/new-live.db',7);
+  final data=await RestoreSnapshot.read(path,factory:databaseFactoryFfi),live=await make('${dir.path}/new-live.db',8);
   try{
    await data.replace(live);
    final rows=await Ledger(live).cashOperations();
@@ -71,7 +71,7 @@ void main(){
    final original=await ledger.recordCash(operation:CashOperation.expense,amount:1234,memo:'Wrong expense');
    await ledger.reverseCash(originalId:original,reason:'Correct amount');
    final snapshot=await RestoreSnapshot.read(path,factory:databaseFactoryFfi);
-   final live=await make('${dir.path}/restored-v4.db',7);
+   final live=await make('${dir.path}/restored-v4.db',8);
    try{
      await snapshot.replace(live);
      expect((await live.query('cash_reversals')).length,1);
@@ -91,7 +91,7 @@ void main(){
  });
  test('transaction insertion failure leaves existing company and its records intact',()async{
   final data=await RestoreSnapshot.read(await oldFixture(),factory:databaseFactoryFfi);
-  final live=await make('${dir.path}/live.db',7);
+  final live=await make('${dir.path}/live.db',8);
   try{
    await live.insert('company',{'id':1,'name':'Before'});
    await Ledger(live).recordCash(operation:CashOperation.ownerContribution,amount:123,memo:'Existing data');

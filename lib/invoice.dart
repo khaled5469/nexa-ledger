@@ -7,6 +7,7 @@ import 'ledger.dart';
 
 Future<void> shareInvoice(Database db,int id) async {
   final doc=(await db.query('documents',where:'id=? AND kind=?',whereArgs:[id,'sale'])).single;
+  if((await db.query('trade_reversals',where:'original_id=?',whereArgs:[id])).isNotEmpty)throw StateError('This sale was reversed. An active invoice cannot be shared.');
   final company=await db.query('company',where:'id=1');
   final party=doc['party_id']==null?<Map<String,Object?>>[]:await db.query('parties',where:'id=?',whereArgs:[doc['party_id']]);
   final lines=await db.rawQuery('SELECT l.*, p.name, p.sku FROM document_lines l JOIN products p ON p.id=l.product_id WHERE l.document_id=? ORDER BY l.id',[id]);
