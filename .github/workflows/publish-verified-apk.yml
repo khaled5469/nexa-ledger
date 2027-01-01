@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build26]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo 'a979eb122900bd95f3864f2b73f9ffc10920dbdfd729399149f7d9dd72a95dc2  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'ff92467f1eb4fa5b2b15a91b85d64ad3ea851516c29ed90c3fb4c6a8c1485ab6  NexaLedger.apk' | sha256sum -c -
+          gh release create development-26 NexaLedger.apk -R "$GH_REPO" --target 6c9a6cb0333a6a92bcfff61964958be8d5591caf --title 'NexaLedger development build 26 (0.1.6)' --notes 'Development preview: business overview, quick actions, exact cash/profit/receivables/payables/inventory values and local record search. 29 tests passed. Same Android signer as builds 21–25; export a verified external backup before updating. Sample data only; physical Android and statutory validation pending.' --latest
