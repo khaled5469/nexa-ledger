@@ -30,6 +30,10 @@ Future<void> migrateCashOperations(DatabaseExecutor db) async {
   await db.execute('CREATE INDEX IF NOT EXISTS journal_document ON journal(document_id)');
   await db.execute('CREATE INDEX IF NOT EXISTS documents_party ON documents(party_id, credit, id)');
 }
+// v4: correction links are append-only and cannot target a reversal.
+Future<void> migrateCashReversals(DatabaseExecutor db) async {
+  await db.execute('CREATE TABLE cash_reversals(id INTEGER PRIMARY KEY REFERENCES documents(id), original_id INTEGER NOT NULL UNIQUE REFERENCES documents(id), CHECK(id>original_id))');
+}
 enum CashOperation { ownerContribution, ownerWithdrawal, expense }
 
 class TradeLine {
@@ -103,8 +107,38 @@ class Ledger {
       return id;
     });
   }
-  Future<List<Map<String,Object?>>> cashOperations() => db.query('documents',
-    where: "kind IN ('capital','drawing','expense')", orderBy: 'id DESC');
+  Future<int> reverseCash({required int originalId, required String reason}) async {
+    final note=reason.trim();
+    if(originalId<=0||note.isEmpty||note.length>250)throw ArgumentError('A correction reason is required (1–250 characters)');
+    return db.transaction((tx)async{
+      final originals=await tx.query('documents',where:"id=? AND kind IN ('capital','drawing','expense')",whereArgs:[originalId]);
+      if(originals.length!=1)throw StateError('Only an original cash movement can be reversed');
+      if((await tx.query('cash_reversals',where:'original_id=?',whereArgs:[originalId])).isNotEmpty)throw StateError('Movement already reversed');
+      final original=originals.single,amount=original['total'] as int;
+      final entries=await tx.query('journal',where:'document_id=?',whereArgs:[originalId]);
+      final (debit,credit)=switch(original['kind']){
+        'capital'=>('1000','3000'),'drawing'=>('3100','1000'),'expense'=>('6000','1000'),_=>throw StateError('Unknown movement')};
+      if(amount<=0||entries.length!=2||
+        !entries.any((r)=>r['account']==debit&&r['debit']==amount&&r['credit']==0)||
+        !entries.any((r)=>r['account']==credit&&r['credit']==amount&&r['debit']==0))throw StateError('Original journal does not reconcile');
+      final reversalId=await tx.insert('documents',{'kind':'cash_reversal','created':DateTime.now().toUtc().toIso8601String(),'total':amount,'credit':0,'memo':note});
+      await tx.insert('cash_reversals',{'id':reversalId,'original_id':originalId});
+      for(final entry in entries){
+        await tx.insert('journal',{'document_id':reversalId,'account':entry['account'],'debit':entry['credit'],'credit':entry['debit']});
+      }
+      return reversalId;
+    });
+  }
+  Future<List<Map<String,Object?>>> cashOperations() => db.rawQuery("""
+    SELECT d.*, reversal.original_id AS reverses_id, corrected.id AS reversed_by,
+      original.kind AS original_kind
+    FROM documents d
+    LEFT JOIN cash_reversals reversal ON reversal.id=d.id
+    LEFT JOIN cash_reversals corrected ON corrected.original_id=d.id
+    LEFT JOIN documents original ON original.id=reversal.original_id
+    WHERE d.kind IN ('capital','drawing','expense','cash_reversal')
+    ORDER BY d.id DESC
+  """);
   Future<List<Map<String,Object?>>> statement(int partyId) => db.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId],orderBy:'id');
   Future<int> settle({required int partyId,required int amount}) async {
     if(amount<=0 || amount>999999999) throw ArgumentError('Invalid payment');

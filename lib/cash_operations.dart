@@ -52,6 +52,26 @@ class _CashOperationsPageState extends State<CashOperationsPage> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cash movement could not be posted.')));
     } finally { if(mounted) setState(() => busy = false); }
   }
+  Future<void> reverse(Map<String,Object?> row) async {
+    if(busy||row['kind']=='cash_reversal'||row['reversed_by']!=null)return;
+    var reason='';
+    final key=GlobalKey<FormState>();
+    setState(()=>busy=true);
+    try{
+      final note=await showDialog<String>(context:context,builder:(context)=>AlertDialog(
+        title:const Text('Reverse posted movement?'),
+        content:Form(key:key,child:Column(mainAxisSize:MainAxisSize.min,children:[
+          Text('#${row['id']} · ${money(row['total'] as int)}. This posts an equal opposite movement and preserves the original for audit.'),
+          TextFormField(onChanged:(v)=>reason=v,maxLength:250,decoration:const InputDecoration(labelText:'Correction reason'),validator:(v)=>v==null||v.trim().isEmpty?'Reason required':null),
+        ])),
+        actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel')),FilledButton(onPressed:(){if(key.currentState!.validate())Navigator.pop(context,reason.trim());},child:const Text('Post reversal'))],
+      ));
+      if(note==null||!mounted)return;
+      final id=await widget.ledger.reverseCash(originalId:row['id'] as int,reason:note);
+      if(mounted){setState(()=>records=widget.ledger.cashOperations());ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Reversal #$id posted')));}
+    }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not reverse movement. No records changed.')));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Cash operations')),
@@ -87,9 +107,10 @@ class _CashOperationsPageState extends State<CashOperationsPage> {
         if(data.isEmpty) return const Text('No cash movements yet.');
         return Column(children: [
           for(final row in data)
-            ListTile(title:Text(kinds[row['kind']] ?? 'Cash movement'),
-              subtitle:Text('#${row['id']} · ${row['memo']}\n${DateTime.tryParse(row['created'].toString())?.toLocal().toString().split('.').first ?? row['created']}'),
-              trailing:Text(money((row['kind']=='capital'?1:-1)*(row['total'] as int)))),
+            ListTile(title:Text(row['kind']=='cash_reversal'?'Reversal of #${row['reverses_id']}':kinds[row['kind']] ?? 'Cash movement'),
+              subtitle:Text('#${row['id']} · ${row['memo']}${row['reversed_by']!=null?' · Reversed by #${row['reversed_by']}':row['kind']=='cash_reversal'?'':' · Tap to reverse'}\n${DateTime.tryParse(row['created'].toString())?.toLocal().toString().split('.').first ?? row['created']}'),
+              trailing:Text(money((row['kind']=='cash_reversal'?(row['original_kind']=='capital'?-1:1):(row['kind']=='capital'?1:-1))*(row['total'] as int))),
+              onTap:busy||row['kind']=='cash_reversal'||row['reversed_by']!=null?null:()=>reverse(row)),
         ]);
       }),
     ]),

@@ -7,9 +7,9 @@ void main() {
   sqfliteFfiInit();
   setUp(() async {
     db = await databaseFactoryFfi.openDatabase(inMemoryDatabasePath,
-      options: OpenDatabaseOptions(singleInstance:false, version:3,
+      options: OpenDatabaseOptions(singleInstance:false, version:4,
         onConfigure:(db) => db.execute('PRAGMA foreign_keys=ON'),
-        onCreate: (db, version) async {await migrateLedger(db);await migrateCashOperations(db);}));
+        onCreate: (db, version) async {await migrateLedger(db);await migrateCashOperations(db);await migrateCashReversals(db);}));
     ledger = Ledger(db);
   });
   tearDown(() async {await db.close();});
@@ -54,6 +54,34 @@ void main() {
       await Ledger(old).recordCash(operation:CashOperation.ownerContribution,amount:200,memo:'Migration fixture');
       expect((await old.query('documents')).length,2);
     } finally {await old.close();}
+  });
+  test('cash reversal retains original and rejects duplicates and non-cash targets', () async {
+    final id=await ledger.recordCash(operation:CashOperation.ownerContribution,amount:50000,memo:'Capital');
+    final expense=await ledger.recordCash(operation:CashOperation.expense,amount:2500,memo:'Wrong amount');
+    final original=(await db.query('documents',where:'id=?',whereArgs:[expense])).single;
+    final reversed=await ledger.reverseCash(originalId:expense,reason:'Correcting mistaken amount');
+    expect(await net(),{'1000':50000,'3000':-50000,'6000':0});
+    expect((await db.query('documents',where:'id=?',whereArgs:[expense])).single,original);
+    expect((await db.query('cash_reversals')).single,{'id':reversed,'original_id':expense});
+    final before=await count('documents');
+    await expectLater(ledger.reverseCash(originalId:expense,reason:'Duplicate'),throwsStateError);
+    await expectLater(ledger.reverseCash(originalId:reversed,reason:'Reversal of reversal'),throwsStateError);
+    await expectLater(ledger.reverseCash(originalId:id,reason:' '),throwsArgumentError);
+    expect(await count('documents'),before);
+    final rows=await ledger.cashOperations();
+    expect(rows.first['reverses_id'],expense);expect(rows[1]['reversed_by'],reversed);
+    expect((await db.rawQuery('PRAGMA foreign_key_check')),isEmpty);
+  });
+  test('additive v4 migration preserves v3 cash records and enables corrections', () async {
+    final old=await databaseFactoryFfi.openDatabase(inMemoryDatabasePath,options:OpenDatabaseOptions(singleInstance:false,version:3,onCreate:(db,_)async{await migrateLedger(db);await migrateCashOperations(db);}));
+    try{
+      final id=await Ledger(old).recordCash(operation:CashOperation.expense,amount:999,memo:'Legacy cash movement');
+      final before=(await old.query('documents')).single;
+      await old.transaction((tx)=>migrateCashReversals(tx));
+      expect((await old.query('documents')).single,before);
+      await Ledger(old).reverseCash(originalId:id,reason:'Correct old record');
+      expect((await Ledger(old).balances()).every((r)=>r['debit']==r['credit']),isTrue);
+    }finally{await old.close();}
   });
   test('large integer sen formatted without floating point rounding', () {
     expect(money(9000000000000001),'RM 90000000000000.01');expect(money(-1),'RM -0.01');
