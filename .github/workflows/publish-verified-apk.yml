@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build31]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo 'a182ea64c028c6fb18969897c722c53771c73c7691e61a907affb902b79d48d0  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '33fcf61d5dc4fc149cbdf626ce34d7f0995d629b60a8d12bf29e08a27a3aa12c  NexaLedger.apk' | sha256sum -c -
+          gh release create development-31 NexaLedger.apk -R "$GH_REPO" --target b3f1c71d073615f2290ab0d4ec935c063c0a7e1c --title 'NexaLedger development build 31 (0.1.11)' --notes 'Edit company, product/SKU/selling price and customer/supplier details without changing posted financial records. Duplicate and stale edits guarded; backup restore and 320px UI tested. All 56 tests passed. Development preview: export a backup before installing; real-device, security and statutory validation remain pending.' --latest
