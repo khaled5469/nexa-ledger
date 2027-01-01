@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build28]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '2ff5b6573c286d76c41417726206fd070112f2792314f3c318fc3005aec700ff  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'aef4ed50043ff217fddad2ba6243c80ff8857590ddf8163bfe421703b0181111  NexaLedger.apk' | sha256sum -c -
+          gh release create development-28 NexaLedger.apk -R "$GH_REPO" --target cf0cd173e8f0dfb7f70b70dbfae6f67751d41d77 --title 'NexaLedger development build 28 (0.1.8)' --notes 'Development preview: audited receipt and supplier payment reversals, original records preserved, outstanding balances restored, verified v7 backup restore and reliable statement/dashboard refresh. 40 tests passed. Same Android signer as builds 21–27; export a verified external backup before updating. Sample data only; real device and statutory validation pending.' --latest
