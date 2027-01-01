@@ -12,7 +12,7 @@ Offline-first Android Flutter and SQLite application for wholesale business. Use
 - One-time initial cash, receivables/payables and exact inventory value against opening equity; no synthetic sales or purchases.
 - Owner contributions, owner withdrawals and operating expenses; reports distinguish drawings from expenses.
 - All-time, this-month, this-year and custom-date reports; period profit and loss/cash changes remain distinct from cumulative trial balance and balance sheet. Exact integer sen, local date boundaries.
-- Reviewed, reconciled multi-page PDF sales invoice sharing (not statutory e-Invoices), consistent local SQLite snapshot export and verified v2/v3/v4/v5/v6/v7/v8 restore, with private pre-restore backup and atomic replacement.
+- Reviewed, reconciled multi-page PDF sales invoice and internal purchase record sharing (not statutory e-Invoices or supplier-issued invoices), consistent local SQLite snapshot export and verified v2/v3/v4/v5/v6/v7/v8 restore, with private pre-restore backup and atomic replacement.
 - Additive schema v8 migration preserves v2/v3/v4/v5/v6/v7 data; SQLite integration tests cover posting, rollback, settlement bounds and migration.
 
 ## Remaining work
