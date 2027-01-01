@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'ledger.dart';
+import 'business.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
-    version: 1, onCreate: (db, version) async {
+    version: 2, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); }, onCreate: (db, version) async {
       await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
+      await migrateLedger(db);
     });
   runApp(NexaLedger(db: db));
 }
@@ -74,9 +77,9 @@ class _CompanyHomeState extends State<CompanyHome> {
           Text(company!, style: Theme.of(context).textTheme.headlineMedium),
           const Text('Malaysia · MYR'),
           const SizedBox(height: 16),
-          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Development preview — financial transactions are not enabled.'))),
-          for (final module in ['Point of Sale','Sales','Purchases','Inventory','Customers','Suppliers','Accounting','Reports'])
-            ListTile(leading: const Icon(Icons.lock_outline), title: Text(module), subtitle: const Text('Not implemented yet')),
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Development preview — use sample data only.'))),
+          for (final module in ['Point of Sale','Sales','Purchases','Inventory','Customers','Suppliers','Accounting'])
+            ListTile(leading: const Icon(Icons.chevron_right), title: Text(module), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => BusinessPage(db: widget.db, module: module)))),
         ],
       ],
     ),
