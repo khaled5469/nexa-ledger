@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build33]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '4d5e37e19e036d31395d626512e90929f91b24698ed2020fe89be8c39a97fe41  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '4c4767d13bd6743cf57b641bc7b0994e882203044de01a07a4fbf8d0408a3cdb  NexaLedger.apk' | sha256sum -c -
+          gh release create development-33 NexaLedger.apk -R "$GH_REPO" --target d9f1c4d5541dca9bd266097342e6bc046ac213c1 --title 'NexaLedger development build 33 (0.1.13)' --notes 'Modern light/dark theme, grouped business navigation, detailed product catalogue and full-page entry with barcode, brand, category, unit label, description and reorder level. Additive v9 migration and restore tested; exact posted financial records preserved. 65 tests passed. Export a backup before updating. Development preview; device, security and statutory validation pending.' --latest
