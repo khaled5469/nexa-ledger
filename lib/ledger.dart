@@ -13,7 +13,7 @@ String money(int cents) {
 const accounts = {
   '1000':'Cash', '1100':'Accounts receivable', '1200':'Inventory',
   '2000':'Accounts payable', '3000':'Owner capital', '3100':'Owner drawings',
-  '4000':'Sales revenue', '5000':'Cost of goods sold', '6000':'Operating expenses'
+  '4000':'Sales revenue', '5000':'Cost of goods sold', '6000':'Operating expenses', '6100':'Inventory count gain/loss'
 };
 
 Future<void> migrateLedger(DatabaseExecutor db) async {
@@ -33,6 +33,25 @@ Future<void> migrateCashOperations(DatabaseExecutor db) async {
 // v4: correction links are append-only and cannot target a reversal.
 Future<void> migrateCashReversals(DatabaseExecutor db) async {
   await db.execute('CREATE TABLE cash_reversals(id INTEGER PRIMARY KEY REFERENCES documents(id), original_id INTEGER NOT NULL UNIQUE REFERENCES documents(id), CHECK(id>original_id))');
+}
+// v5: stock count corrections keep the original and counted quantity/value.
+Future<void> migrateStockCounts(DatabaseExecutor db) async {
+  await db.execute('CREATE TABLE stock_counts(id INTEGER PRIMARY KEY REFERENCES documents(id), product_id INTEGER NOT NULL REFERENCES products(id), before_qty INTEGER NOT NULL CHECK(before_qty>=0), after_qty INTEGER NOT NULL CHECK(after_qty>=0 AND after_qty!=before_qty), before_value INTEGER NOT NULL CHECK(before_value>=0), after_value INTEGER NOT NULL CHECK(after_value>=0), added_unit_cost INTEGER NOT NULL CHECK(added_unit_cost>=0))');
+}
+class StockCountPlan {
+  StockCountPlan({required this.beforeQty,required this.beforeValue,required this.afterQty,required this.addedUnitCost}){
+    if(beforeQty<0||beforeQty>100000000||afterQty<0||afterQty>100000000||afterQty==beforeQty||
+        beforeValue<0||beforeValue>9000000000000000||(beforeQty==0&&beforeValue!=0))throw ArgumentError('Invalid stock count');
+    final delta=afterQty-beforeQty;
+    if(delta>0&&(addedUnitCost<=0||addedUnitCost>999999999)||delta<0&&addedUnitCost!=0)throw ArgumentError('Enter the verified acquisition cost of additional stock only');
+    final old=BigInt.from(beforeValue),difference=delta>0?BigInt.from(delta)*BigInt.from(addedUnitCost):-(old*BigInt.from(-delta)~/BigInt.from(beforeQty));
+    final result=old+difference;
+    if(result<BigInt.zero||result>BigInt.from(9000000000000000))throw ArgumentError('Stock value limit exceeded');
+    afterValue=result.toInt();
+  }
+  final int beforeQty,beforeValue,afterQty,addedUnitCost;
+  late final int afterValue;
+  int get valueChange=>afterValue-beforeValue;
 }
 enum CashOperation { ownerContribution, ownerWithdrawal, expense }
 
@@ -129,6 +148,25 @@ class Ledger {
       return reversalId;
     });
   }
+  Future<int> recordStockCount({required int productId,required int expectedQty,required int expectedValue,required int countedQty,required int addedUnitCost,required String reason}) async {
+    final note=reason.trim();
+    if(note.isEmpty||note.length>250)throw ArgumentError('A stock count reason is required (1–250 characters)');
+    final plan=StockCountPlan(beforeQty:expectedQty,beforeValue:expectedValue,afterQty:countedQty,addedUnitCost:addedUnitCost);
+    return db.transaction((tx)async{
+      final rows=await tx.query('products',where:'id=?',whereArgs:[productId]);
+      if(rows.length!=1||rows.single['qty']!=expectedQty||rows.single['stock_value']!=expectedValue)throw StateError('Stock changed. Refresh the count before posting.');
+      final delta=plan.valueChange,amount=delta.abs();
+      final id=await tx.insert('documents',{'kind':'stock_count','created':DateTime.now().toUtc().toIso8601String(),'total':amount,'credit':0,'memo':note});
+      await tx.insert('stock_counts',{'id':id,'product_id':productId,'before_qty':expectedQty,'after_qty':countedQty,'before_value':expectedValue,'after_value':plan.afterValue,'added_unit_cost':addedUnitCost});
+      await tx.update('products',{'qty':countedQty,'stock_value':plan.afterValue},where:'id=?',whereArgs:[productId]);
+      if(delta!=0){
+        await tx.insert('journal',{'document_id':id,'account':'1200','debit':delta>0?amount:0,'credit':delta<0?amount:0});
+        await tx.insert('journal',{'document_id':id,'account':'6100','debit':delta<0?amount:0,'credit':delta>0?amount:0});
+      }
+      return id;
+    });
+  }
+  Future<List<Map<String,Object?>>> stockCounts(int productId)=>db.rawQuery('SELECT s.*,d.created,d.memo FROM stock_counts s JOIN documents d ON d.id=s.id WHERE s.product_id=? ORDER BY s.id DESC',[productId]);
   Future<List<Map<String,Object?>>> cashOperations() => db.rawQuery("""
     SELECT d.*, reversal.original_id AS reverses_id, corrected.id AS reversed_by,
       original.kind AS original_kind

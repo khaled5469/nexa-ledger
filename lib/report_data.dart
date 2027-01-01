@@ -24,7 +24,7 @@ class AccountTotals {
   BigInt debits = BigInt.zero, credits = BigInt.zero;
   BigInt balance(String account) => _net[account] ?? BigInt.zero;
   BigInt get operatingResult =>
-      -balance('4000') - balance('5000') - balance('6000');
+      -balance('4000') - balance('5000') - balance('6000') - balance('6100');
   BigInt get assets => balance('1000') + balance('1100') + balance('1200');
   BigInt get liabilities => -balance('2000');
   BigInt get equity => -balance('3000') - balance('3100') + operatingResult;

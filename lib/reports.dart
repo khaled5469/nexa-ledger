@@ -173,6 +173,7 @@ class _ReportsPageState extends State<ReportsPage> {
                       line('Cost of goods sold', cost),
                       line('Gross profit', gross),
                       line('Operating expenses', p.balance('6000')),
+                    line('Inventory count loss / (gain)',p.balance('6100')),
                       line('Net operating result (before tax)',
                           p.operatingResult),
                       const Text(

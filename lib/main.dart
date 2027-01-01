@@ -12,11 +12,12 @@ import 'package:path/path.dart' as p;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
-    version: 4, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); }, onCreate: (db, version) async {
+    version: 5, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); }, onCreate: (db, version) async {
       await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
       await migrateLedger(db);
       await migrateCashOperations(db);
       await migrateCashReversals(db);
+      await migrateStockCounts(db);
     });
   runApp(NexaLedger(db: db));
 }

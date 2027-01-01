@@ -3,6 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'ledger.dart';
 import 'statement.dart';
 import 'invoice.dart';
+import 'stock_count.dart';
 
 class BusinessPage extends StatefulWidget {
   const BusinessPage({super.key,required this.db,required this.module});
@@ -93,7 +94,7 @@ class _BusinessPageState extends State<BusinessPage> {
     for(final r in rows)
       if(accounting)ListTile(title:Text(accounts[r['account']]??r['account'].toString()),subtitle:Text('Debit ${money(r['debit'] as int)} · Credit ${money(r['credit'] as int)}'))
       else if(trade)ListTile(title:Text("Document #${r['id']} · ${money(r['total'] as int)}"),subtitle:Text("${r['created']} · ${r['credit']==1?'Credit':'Cash'}"),trailing:sale?IconButton(tooltip:'Share PDF invoice',icon:const Icon(Icons.picture_as_pdf),onPressed:() async {try{await shareInvoice(widget.db,r['id'] as int);}catch(e){message(e.toString());}}):null)
-      else if(inventory)ListTile(title:Text(r['name'].toString()),subtitle:Text("${r['sku']} · Stock ${r['qty']} · ${money(r['price'] as int)}"))
+      else if(inventory)ListTile(title:Text(r['name'].toString()),subtitle:Text("${r['sku']} · Stock ${r['qty']} · ${money(r['price'] as int)}\nStock value ${money(r['stock_value'] as int)}"),trailing:const Icon(Icons.chevron_right),onTap:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:r['id'] as int)));if(mounted)await load();})
       else ListTile(title:Text(r['name'].toString()),subtitle:Text(r['phone'].toString()),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StatementPage(ledger:Ledger(widget.db),partyId:r['id'] as int,name:r['name'].toString(),customer:kind=='customer')))),
   ]));
 }

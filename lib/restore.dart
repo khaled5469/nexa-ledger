@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:sqflite/sqflite.dart';
+import 'ledger.dart';
 
 /// Reads only the known, versioned tables from a private SQLite backup.
 /// Nothing is executed from the backup's schema or written to the live DB
@@ -20,8 +21,9 @@ class RestoreSnapshot {
     'document_lines':['id','document_id','product_id','qty','unit_price','cost'],
     'journal':['id','document_id','account','debit','credit'],
     'cash_reversals':['id','original_id'],
+    'stock_counts':['id','product_id','before_qty','after_qty','before_value','after_value','added_unit_cost'],
   };
-  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000};
+  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000};
 
   static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
     final size=await File(path).length();
@@ -29,16 +31,16 @@ class RestoreSnapshot {
     final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
     try {
       final version=await db.getVersion();
-      if(version!=2&&version!=3&&version!=4)throw const FormatException('Only NexaLedger v2/v3/v4 database backups are supported.');
+      if(version!=2&&version!=3&&version!=4&&version!=5)throw const FormatException('Only NexaLedger v2/v3/v4/v5 database backups are supported.');
       final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
       final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
-      final expectedTables=columns.keys.where((name)=>version==4||name!='cash_reversals').toSet();
+      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')).toSet();
       if(tableNames.length!=expectedTables.length||!tableNames.containsAll(expectedTables)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
       final integrity=await db.rawQuery('PRAGMA integrity_check');
       if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
       final data=<String,List<Map<String,Object?>>>{};
       for(final entry in columns.entries){
-        if(entry.key=='cash_reversals'&&version<4){data[entry.key]=[];continue;}
+        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)){data[entry.key]=[];continue;}
         final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
         final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
         if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
@@ -72,13 +74,13 @@ class RestoreSnapshot {
     final totals=<Object?,BigInt>{},costs=<Object?,BigInt>{};
     for(final r in docs.values){
       final kind=r['kind'],party=partiesById[r['party_id']];
-      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal'].contains(kind)||!positive(r['total'])||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
+      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal','stock_count'].contains(kind)||(kind!='stock_count'&&!positive(r['total']))||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
       if(r['party_id']!=null&&party==null)fail();
       if(kind=='sale'||kind=='receipt'){if(party!=null&&party['kind']!='customer')fail();}
       if(kind=='purchase'||kind=='payment'){if(party!=null&&party['kind']!='supplier')fail();}
       if(r['credit']==1&&party==null)fail();
       if((kind=='receipt'||kind=='payment')&&(r['credit']!=1||party==null))fail();
-      if(['capital','drawing','expense','cash_reversal'].contains(kind)&&(r['credit']!=0||party!=null))fail();
+      if(['capital','drawing','expense','cash_reversal','stock_count'].contains(kind)&&(r['credit']!=0||party!=null))fail();
     }
     final reversalById=<Object?,Map<String,Object?>>{}, corrected=<Object?>{};
     for(final link in tables['cash_reversals']!){
@@ -90,12 +92,54 @@ class RestoreSnapshot {
       reversalById[link['id']]=original;
     }
     for(final doc in docs.values){if(doc['kind']=='cash_reversal'&&!reversalById.containsKey(doc['id']))fail();}
+    final countById=<Object?,Map<String,Object?>>{};
+    for(final count in tables['stock_counts']!){
+      final doc=docs[count['id']];
+      if(doc==null||doc['kind']!='stock_count'||!productsById.containsKey(count['product_id'])||!text(doc['memo'])||
+        !['before_qty','after_qty','before_value','after_value','added_unit_cost'].every((key)=>natural(count[key])))fail();
+      final StockCountPlan plan;
+      try{
+        plan=StockCountPlan(beforeQty:count['before_qty'] as int,beforeValue:count['before_value'] as int,afterQty:count['after_qty'] as int,addedUnitCost:count['added_unit_cost'] as int);
+      }catch(_){fail();}
+      if(plan.afterValue!=count['after_value']||plan.valueChange.abs()!=doc['total'])fail();
+      countById[count['id']]=count;
+    }
+    for(final doc in docs.values){if(doc['kind']=='stock_count'&&!countById.containsKey(doc['id']))fail();}
+    final linesByDoc=<Object?,List<Map<String,Object?>>>{};
     for(final r in tables['document_lines']!){
       final doc=docs[r['document_id']];
       if(doc==null||!['sale','purchase'].contains(doc['kind'])||!productsById.containsKey(r['product_id'])||!positive(r['qty'])||!positive(r['unit_price'])||!natural(r['cost']))fail();
+      linesByDoc.putIfAbsent(r['document_id'],()=>[]).add(r);
       final key=r['document_id'],amount=BigInt.from(r['qty'] as int)*BigInt.from(r['unit_price'] as int);
       if(doc['kind']=='purchase'&&amount!=BigInt.from(r['cost'] as int))fail();
       totals[key]=(totals[key]??BigInt.zero)+amount;costs[key]=(costs[key]??BigInt.zero)+BigInt.from(r['cost'] as int);
+    }
+    // Replay the complete product sequence from zero opening stock. No
+    // cross-product value shifting or fabricated quantity/count is accepted.
+    final qtyByProduct=<Object?,BigInt>{},valueByProduct=<Object?,BigInt>{};
+    for(final doc in docs.values){
+      for(final line in linesByDoc[doc['id']]??const <Map<String,Object?>>[]){
+        final product=line['product_id'],qty=qtyByProduct[product]??BigInt.zero,value=valueByProduct[product]??BigInt.zero;
+        final n=BigInt.from(line['qty'] as int),cost=BigInt.from(line['cost'] as int);
+        if(doc['kind']=='sale'){
+          if(qty<n||qty==BigInt.zero||cost!=value*n~/qty)fail();
+          qtyByProduct[product]=qty-n;valueByProduct[product]=value-cost;
+        }else{
+          qtyByProduct[product]=qty+n;valueByProduct[product]=value+cost;
+        }
+      }
+      final count=countById[doc['id']];
+      if(count!=null){
+        final product=count['product_id'];
+        if((qtyByProduct[product]??BigInt.zero)!=BigInt.from(count['before_qty'] as int)||
+          (valueByProduct[product]??BigInt.zero)!=BigInt.from(count['before_value'] as int))fail();
+        qtyByProduct[product]=BigInt.from(count['after_qty'] as int);
+        valueByProduct[product]=BigInt.from(count['after_value'] as int);
+      }
+    }
+    for(final product in productsById.values){
+      if((qtyByProduct[product['id']]??BigInt.zero)!=BigInt.from(product['qty'] as int)||
+        (valueByProduct[product['id']]??BigInt.zero)!=BigInt.from(product['stock_value'] as int))fail();
     }
     // Each document must have precisely the same net accounts as the posting rules.
     final journals=<Object?,Map<String,BigInt>>{};
@@ -119,6 +163,10 @@ class RestoreSnapshot {
         case 'capital': e('1000',n);e('3000',-n);break;
         case 'drawing': e('3100',n);e('1000',-n);break;
         case 'expense': e('6000',n);e('1000',-n);break;
+        case 'stock_count':
+          final count=countById[key]!;
+          final delta=BigInt.from(count['after_value'] as int)-BigInt.from(count['before_value'] as int);
+          e('1200',delta);e('6100',-delta);break;
         case 'cash_reversal':
           final original=reversalById[key]!;
           switch(original['kind']){
@@ -128,7 +176,7 @@ class RestoreSnapshot {
           }
           break;
       }
-      final actual=journals[key];if(actual==null||actual.length!=expected.length||expected.entries.any((x)=>actual[x.key]!=x.value))fail();
+      final actual=journals[key]??<String,BigInt>{};if(actual.length!=expected.length||expected.entries.any((x)=>actual[x.key]!=x.value))fail();
       inventory+=actual['1200']??BigInt.zero;
     }
     if(inventory!=stockValue)fail();
