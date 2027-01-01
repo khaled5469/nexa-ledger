@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build24]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '2a18a6cf6d74ae180afc67f5bce748e29bf7c1b2ee6212a942fad29c8bf09df8  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'd5f5d77030df7087b3a82ce550c8ee543375a8e9886f6795c7b880b5da6a0a46  NexaLedger.apk' | sha256sum -c -
+          gh release create development-24 NexaLedger.apk -R "$GH_REPO" --target c2b46e8990d3334da299b7e33f4484605ece2b13 --title 'NexaLedger development build 24 (0.1.4)' --notes 'Development preview: all-time, monthly, annual, and custom local-date financial reports. Selected-period profit and cash movement separated from cumulative trial balance and balance sheet; exact integer sen. All 21 tests passed. Same signing key as Builds 21-23; export a verified backup before updating. If upgrading directly from Build 18, preserve a verified backup externally before uninstalling if Android rejects the update. Sample data only; physical device, statutory and production-security validation pending.' --latest
