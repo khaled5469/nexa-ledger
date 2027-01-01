@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger development APK
+on:
+  push:
+    branches: [apk-release-build18]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish verified existing build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          mkdir -p "$RUNNER_TEMP/nexa-apk"
+          gh run download 53149341518 -R "$GH_REPO" -n nexaledger-development-apk -D "$RUNNER_TEMP/nexa-apk"
+          cd "$RUNNER_TEMP/nexa-apk"
+          echo '7ebd2721569ae83c36d4e4cdc681ef74cc7b61dcc12d5b02964275757d900529  app-debug.apk' | sha256sum -c -
+          mv app-debug.apk NexaLedger.apk
+          gh release create development-18 NexaLedger.apk -R "$GH_REPO" --target c128a0da09ff3ebb1a18164b2c730c08ecc3d9c2 --title 'NexaLedger development build 18' --notes 'Android development preview. Use sample data only. Export existing data before replacing any installed copy; debug signing keys may differ between builds.' --latest
