@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build29]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '9a0a5df3bd395dfe78f64c1dc38178bd1fa0e6c474591a2b705eadb56f07eafd  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '1eabebc09898408b91804763dd9bfc19ec9dc3ccb8017a5e5113b20685d5e712  NexaLedger.apk' | sha256sum -c -
+          gh release create development-29 NexaLedger.apk -R "$GH_REPO" --target ee3409bbfb5edce8867b1c12268c56c10920d364 --title 'NexaLedger development build 29 (0.1.9)' --notes 'Development preview: audited full sale and purchase reversals with original cost restoration, latest-stock-touch and party balance guards, v8 backup restore, 48 automated tests. Same signer as builds 21–28; export a verified backup before updating. Partial returns, physical-device and statutory validation remain pending.' --latest
