@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'pubspec.yaml', '.github/workflows/android.yml']
+    paths: ['lib/**', 'test/**', 'pubspec.yaml', '.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:
@@ -21,9 +21,9 @@ jobs:
       - run: flutter create --platforms=android --org com.nexaledger --project-name nexaledger --no-pub .
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib
-      - run: flutter test test/ledger_test.dart
-      - run: flutter build apk --debug
+      - run: flutter test
+      - run: flutter build apk --release
       - uses: actions/upload-artifact@v4
         with:
           name: nexaledger-development-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          path: build/app/outputs/flutter-apk/app-release.apk

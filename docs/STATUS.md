@@ -1,7 +1,20 @@
-# NexaLedger 0.1.0 development preview
+# NexaLedger development preview
 
-Android-first Flutter foundation. Company name is stored locally in SQLite.
-No authentication, financial posting, POS, inventory, backup, sync, or production security yet.
-Do not enter real business data. Desktop database adapter is not implemented.
-Build via Actions > Android development APK > Run workflow. Download the artifact ZIP and extract app-debug.apk.
-Debug builds are for testing only. Verify workflow success before installation.
+Offline-first Android Flutter and SQLite application for wholesale business. Use synthetic data only; it is not a production-ready accounting system.
+
+## Implemented
+- Local single-company setup in MYR.
+- Product/SKU, customer and supplier records.
+- Cash/credit sales and purchases, stock-on-hand and moving-average stock value.
+- Double-entry journals, customer/supplier statements and settlements.
+- Owner contributions, owner withdrawals and operating expenses; reports distinguish drawings from expenses.
+- All-time trial balance, gross profit, operating result before tax, balance sheet preview.
+- PDF sales invoice sharing (not statutory e-Invoices), consistent local SQLite snapshot export and verified v2/v3 restore, with private pre-restore backup and atomic replacement.
+- Additive schema v3 migration preserves v2 data; SQLite integration tests cover posting, rollback, settlement bounds and migration.
+
+## Remaining work
+- Device validation of backup migration and restore, authentication/security, safe correction and reversal/audit workflow, period filters and opening balances.
+- Purchasing workflows, stock counts/adjustments, dashboard and search, and real device testing.
+- Malaysian tax and e-invoicing compliance requires independent validation before business use. No production security or statutory reporting claims.
+
+Build via Actions → Android development APK. Download the artifact ZIP and extract app-release.apk. Optimized development build remains test-only. Public APKs are signed separately for consistent future upgrades.

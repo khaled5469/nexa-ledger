@@ -1,0 +1,126 @@
+import 'dart:io';
+import 'package:sqflite/sqflite.dart';
+
+/// Reads only the known, versioned tables from a private SQLite backup.
+/// Nothing is executed from the backup's schema or written to the live DB
+/// until the complete snapshot is validated and explicitly selected.
+class RestoreSnapshot {
+  RestoreSnapshot._(this.tables);
+  final Map<String,List<Map<String,Object?>>> tables;
+  String get company => tables['company']!.isEmpty ? 'No company' : tables['company']!.single['name'] as String;
+  int get products => tables['products']!.length;
+  int get documents => tables['documents']!.length;
+  int get parties => tables['parties']!.length;
+  static const maxBytes = 50 * 1024 * 1024;
+  static const columns = <String,List<String>>{
+    'company':['id','name'],
+    'parties':['id','kind','name','phone'],
+    'products':['id','sku','name','price','qty','stock_value'],
+    'documents':['id','kind','party_id','created','total','credit','memo'],
+    'document_lines':['id','document_id','product_id','qty','unit_price','cost'],
+    'journal':['id','document_id','account','debit','credit'],
+  };
+  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000};
+
+  static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
+    final size=await File(path).length();
+    if(size<100||size>maxBytes)throw const FormatException('Backup file size is not supported.');
+    final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
+    try {
+      final version=await db.getVersion();
+      if(version!=2&&version!=3)throw const FormatException('Only NexaLedger v2/v3 database backups are supported.');
+      final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
+      final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
+      if(tableNames.length!=columns.length||!tableNames.containsAll(columns.keys)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
+      final integrity=await db.rawQuery('PRAGMA integrity_check');
+      if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
+      final data=<String,List<Map<String,Object?>>>{};
+      for(final entry in columns.entries){
+        final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
+        final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
+        if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
+        final rows=await db.query(entry.key,columns:names,orderBy:'id',limit:limits[entry.key]!+1);
+        if(rows.length>limits[entry.key]!)throw const FormatException('Backup exceeds supported record limits.');
+        data[entry.key]=rows.map((row)=>{...row,if(entry.key=='documents'&&version==2)'memo':''}).toList();
+      }
+      final snapshot=RestoreSnapshot._(data);snapshot.validate();return snapshot;
+    } finally {await db.close();}
+  }
+
+  void validate(){
+    Never fail()=>throw const FormatException('Backup records do not reconcile.');
+    bool text(Object? v,{int max=250,bool blank=false})=>v is String&&v.length<=max&&(blank||v.trim().isNotEmpty);
+    bool positive(Object? v)=>v is int&&v>0;
+    bool natural(Object? v)=>v is int&&v>=0&&v<=9000000000000000;
+    for(final rows in tables.values){
+      final ids=<Object?>{};
+      for(final r in rows){if(!positive(r['id'])||!ids.add(r['id']))fail();}
+    }
+    for(final r in tables['company']!){if(r['id']!=1||!text(r['name'],max:500))fail();}
+    final partiesById={for(final r in tables['parties']!)r['id']:r};
+    for(final r in partiesById.values){if(!['customer','supplier'].contains(r['kind'])||!text(r['name'],max:500)||!text(r['phone'],max:250,blank:true))fail();}
+    final productsById={for(final r in tables['products']!)r['id']:r},skus=<Object?>{};
+    var stockValue=BigInt.zero;
+    for(final r in productsById.values){
+      if(!text(r['sku'],max:500)||!skus.add(r['sku'])||!text(r['name'],max:500)||!natural(r['price'])||!natural(r['qty'])||!natural(r['stock_value'])||(r['qty']==0&&r['stock_value']!=0))fail();
+      stockValue+=BigInt.from(r['stock_value'] as int);
+    }
+    final docs={for(final r in tables['documents']!)r['id']:r};
+    final totals=<Object?,BigInt>{},costs=<Object?,BigInt>{};
+    for(final r in docs.values){
+      final kind=r['kind'],party=partiesById[r['party_id']];
+      if(!['sale','purchase','receipt','payment','capital','drawing','expense'].contains(kind)||!positive(r['total'])||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
+      if(r['party_id']!=null&&party==null)fail();
+      if(kind=='sale'||kind=='receipt'){if(party!=null&&party['kind']!='customer')fail();}
+      if(kind=='purchase'||kind=='payment'){if(party!=null&&party['kind']!='supplier')fail();}
+      if(r['credit']==1&&party==null)fail();
+      if((kind=='receipt'||kind=='payment')&&(r['credit']!=1||party==null))fail();
+      if(['capital','drawing','expense'].contains(kind)&&(r['credit']!=0||party!=null))fail();
+    }
+    for(final r in tables['document_lines']!){
+      final doc=docs[r['document_id']];
+      if(doc==null||!['sale','purchase'].contains(doc['kind'])||!productsById.containsKey(r['product_id'])||!positive(r['qty'])||!positive(r['unit_price'])||!natural(r['cost']))fail();
+      final key=r['document_id'],amount=BigInt.from(r['qty'] as int)*BigInt.from(r['unit_price'] as int);
+      if(doc['kind']=='purchase'&&amount!=BigInt.from(r['cost'] as int))fail();
+      totals[key]=(totals[key]??BigInt.zero)+amount;costs[key]=(costs[key]??BigInt.zero)+BigInt.from(r['cost'] as int);
+    }
+    // Each document must have precisely the same net accounts as the posting rules.
+    final journals=<Object?,Map<String,BigInt>>{};
+    for(final r in tables['journal']!){
+      if(!docs.containsKey(r['document_id'])||!natural(r['debit'])||!natural(r['credit'])||(r['debit']!=0&&r['credit']!=0)||(r['debit']==0&&r['credit']==0)||!text(r['account'],max:10))fail();
+      final m=journals.putIfAbsent(r['document_id'],()=>{}),code=r['account'] as String;
+      m[code]=(m[code]??BigInt.zero)+BigInt.from(r['debit'] as int)-BigInt.from(r['credit'] as int);
+    }
+    var inventory=BigInt.zero;
+    for(final entry in docs.entries){
+      final r=entry.value,key=entry.key,n=BigInt.from(r['total'] as int),cost=costs[key]??BigInt.zero;
+      final trade=['sale','purchase'].contains(r['kind']);
+      if(trade&&totals[key]!=n)fail();
+      final expected=<String,BigInt>{};
+      void e(String account,BigInt value){if(value!=BigInt.zero)expected[account]=value;}
+      switch(r['kind']){
+        case 'sale': e(r['credit']==1?'1100':'1000',n);e('4000',-n);e('5000',cost);e('1200',-cost);break;
+        case 'purchase': e('1200',n);e(r['credit']==1?'2000':'1000',-n);break;
+        case 'receipt': e('1000',n);e('1100',-n);break;
+        case 'payment': e('2000',n);e('1000',-n);break;
+        case 'capital': e('1000',n);e('3000',-n);break;
+        case 'drawing': e('3100',n);e('1000',-n);break;
+        case 'expense': e('6000',n);e('1000',-n);break;
+      }
+      final actual=journals[key];if(actual==null||actual.length!=expected.length||expected.entries.any((x)=>actual[x.key]!=x.value))fail();
+      inventory+=actual['1200']??BigInt.zero;
+    }
+    if(inventory!=stockValue)fail();
+  }
+
+  Future<void> replace(Database db) async {
+    validate();
+    await db.transaction((tx) async {
+      for(final table in columns.keys.toList().reversed) {await tx.delete(table);}
+      for(final table in columns.keys){
+        for(final row in tables[table]!) {await tx.insert(table,row);}
+      }
+      if((await tx.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Restored records failed reference checks.');
+    });
+  }
+}

@@ -5,21 +5,32 @@ int parseMoney(String value) {
   if (m == null) throw const FormatException('Enter a positive amount with up to two decimal places');
   return int.parse(m[1]!) * 100 + int.parse((m[2] ?? '').padRight(2, '0'));
 }
-String money(int cents) => 'RM ${(cents / 100).toStringAsFixed(2)}';
+String money(int cents) {
+  final absolute = cents.abs();
+  return 'RM ${cents < 0 ? '-' : ''}${absolute ~/ 100}.${(absolute % 100).toString().padLeft(2, '0')}';
+}
 
 const accounts = {
   '1000':'Cash', '1100':'Accounts receivable', '1200':'Inventory',
-  '2000':'Accounts payable', '3000':'Owner capital',
-  '4000':'Sales revenue', '5000':'Cost of goods sold'
+  '2000':'Accounts payable', '3000':'Owner capital', '3100':'Owner drawings',
+  '4000':'Sales revenue', '5000':'Cost of goods sold', '6000':'Operating expenses'
 };
 
-Future<void> migrateLedger(Database db) async {
+Future<void> migrateLedger(DatabaseExecutor db) async {
   await db.execute('CREATE TABLE parties(id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN (\'customer\',\'supplier\')), name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT \'\')');
   await db.execute('CREATE TABLE products(id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, price INTEGER NOT NULL CHECK(price>=0), qty INTEGER NOT NULL DEFAULT 0 CHECK(qty>=0), stock_value INTEGER NOT NULL DEFAULT 0 CHECK(stock_value>=0))');
   await db.execute('CREATE TABLE documents(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, party_id INTEGER REFERENCES parties(id), created TEXT NOT NULL, total INTEGER NOT NULL, credit INTEGER NOT NULL)');
   await db.execute('CREATE TABLE document_lines(id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL REFERENCES documents(id), product_id INTEGER NOT NULL REFERENCES products(id), qty INTEGER NOT NULL CHECK(qty>0), unit_price INTEGER NOT NULL, cost INTEGER NOT NULL)');
   await db.execute('CREATE TABLE journal(id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL REFERENCES documents(id), account TEXT NOT NULL, debit INTEGER NOT NULL CHECK(debit>=0), credit INTEGER NOT NULL CHECK(credit>=0), CHECK(debit=0 OR credit=0))');
 }
+
+// Additive v3 migration; existing records remain unchanged.
+Future<void> migrateCashOperations(DatabaseExecutor db) async {
+  await db.execute("ALTER TABLE documents ADD COLUMN memo TEXT NOT NULL DEFAULT ''");
+  await db.execute('CREATE INDEX IF NOT EXISTS journal_document ON journal(document_id)');
+  await db.execute('CREATE INDEX IF NOT EXISTS documents_party ON documents(party_id, credit, id)');
+}
+enum CashOperation { ownerContribution, ownerWithdrawal, expense }
 
 class TradeLine {
   const TradeLine(this.productId, this.qty, this.price);
@@ -72,6 +83,28 @@ class Ledger {
       return id;
     });
   }
+  Future<int> recordCash({required CashOperation operation, required int amount, required String memo}) async {
+    final note = memo.trim();
+    if (amount <= 0 || amount > 999999999 || note.isEmpty || note.length > 250) {
+      throw ArgumentError('Enter a positive amount and a description (1–250 characters)');
+    }
+    final (kind, debit, credit) = switch (operation) {
+      CashOperation.ownerContribution => ('capital', '1000', '3000'),
+      CashOperation.ownerWithdrawal => ('drawing', '3100', '1000'),
+      CashOperation.expense => ('expense', '6000', '1000'),
+    };
+    return db.transaction((tx) async {
+      final id = await tx.insert('documents', {
+        'kind': kind, 'created': DateTime.now().toUtc().toIso8601String(),
+        'total': amount, 'credit': 0, 'memo': note,
+      });
+      await tx.insert('journal', {'document_id':id,'account':debit,'debit':amount,'credit':0});
+      await tx.insert('journal', {'document_id':id,'account':credit,'debit':0,'credit':amount});
+      return id;
+    });
+  }
+  Future<List<Map<String,Object?>>> cashOperations() => db.query('documents',
+    where: "kind IN ('capital','drawing','expense')", orderBy: 'id DESC');
   Future<List<Map<String,Object?>>> statement(int partyId) => db.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId],orderBy:'id');
   Future<int> settle({required int partyId,required int amount}) async {
     if(amount<=0 || amount>999999999) throw ArgumentError('Invalid payment');

@@ -1,7 +1,7 @@
 name: nexaledger
 description: Offline-first wholesale accounting foundation
 publish_to: none
-version: 0.1.0+1
+version: 0.1.1+2
 environment:
   sdk: '>=3.4.0 <4.0.0'
 dependencies:
@@ -11,7 +11,9 @@ dependencies:
   path: ^1.9.0
   share_plus: ^10.1.4
   pdf: ^3.11.3
+  file_picker: ^11.0.3
 dev_dependencies:
+  sqflite_common_ffi: ^2.3.6
   flutter_test:
     sdk: flutter
 flutter:
