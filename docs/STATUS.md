@@ -9,12 +9,12 @@ Offline-first Android Flutter and SQLite application for wholesale business. Use
 - Double-entry journals, customer/supplier statements and settlements.
 - Cash movement corrections retain both original and linked opposite entries with mandatory reason; duplicate corrections are rejected.
 - Owner contributions, owner withdrawals and operating expenses; reports distinguish drawings from expenses.
-- All-time trial balance, gross profit, operating result before tax, balance sheet preview.
+- All-time, this-month, this-year and custom-date reports; period profit and loss/cash changes remain distinct from cumulative trial balance and balance sheet. Exact integer sen, local date boundaries.
 - PDF sales invoice sharing (not statutory e-Invoices), consistent local SQLite snapshot export and verified v2/v3/v4 restore, with private pre-restore backup and atomic replacement.
 - Additive schema v4 migration preserves v2/v3 data; SQLite integration tests cover posting, rollback, settlement bounds and migration.
 
 ## Remaining work
-- Device validation of backup migration and restore and app-lock lifecycle; database encryption/security, safe trade and settlement correction/reversal workflow, period filters and opening balances.
+- Device validation of backup migration and restore and app-lock lifecycle; database encryption/security, safe trade and settlement correction/reversal workflow, full opening balance migration and period closing.
 - Purchasing workflows, stock counts/adjustments, dashboard and search, and real device testing.
 - Malaysian tax and e-invoicing compliance requires independent validation before business use. No production security or statutory reporting claims.
 
