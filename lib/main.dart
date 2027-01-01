@@ -15,7 +15,7 @@ import 'package:path/path.dart' as p;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
-    version: 9, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); if(old < 7) await migrateSettlementReversals(db); if(old < 8) await migrateTradeReversals(db); if(old < 9) await migrateProductDetails(db); }, onCreate: (db, version) async {
+    version: 10, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); if(old < 7) await migrateSettlementReversals(db); if(old < 8) await migrateTradeReversals(db); if(old < 9) await migrateProductDetails(db); if(old < 10) await migrateProductDates(db); }, onCreate: (db, version) async {
       await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
       await migrateLedger(db);
       await migrateCashOperations(db);
@@ -25,6 +25,7 @@ Future<void> main() async {
       await migrateSettlementReversals(db);
       await migrateTradeReversals(db);
       await migrateProductDetails(db);
+      await migrateProductDates(db);
     });
   runApp(NexaLedger(db: db));
 }

@@ -58,6 +58,11 @@ Future<void> migrateProductDetails(DatabaseExecutor db) async {
   await db.execute("CREATE TABLE product_details(id INTEGER PRIMARY KEY REFERENCES products(id), category TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL DEFAULT '', barcode TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT 'unit', description TEXT NOT NULL DEFAULT '', reorder_level INTEGER NOT NULL DEFAULT 0 CHECK(reorder_level>=0 AND reorder_level<=100000000))");
   await db.execute("CREATE UNIQUE INDEX product_details_barcode ON product_details(barcode) WHERE barcode<>''");
 }
+// v10: actual catalogue creation/update timestamps. Older products have no
+// invented creation date; their first recorded edit establishes updated_at.
+Future<void> migrateProductDates(DatabaseExecutor db) async {
+  await db.execute("CREATE TABLE product_dates(id INTEGER PRIMARY KEY REFERENCES products(id), created_at TEXT, updated_at TEXT NOT NULL)");
+}
 const tradeReversalKinds=['sale_reversal','purchase_reversal'];
 const settlementReversalKinds=['receipt_reversal','payment_reversal'];
 enum OpeningKind { cash, receivable, payable, inventory }
@@ -205,11 +210,13 @@ class Ledger {
     });
   }
   Future<List<Map<String,Object?>>> tradeDocuments(bool sale)=>db.rawQuery("""
-    SELECT d.*,p.name AS party_name,c.original_id AS reverses_id,r.id AS reversed_by
+    SELECT d.*,p.name AS party_name,c.original_id AS reverses_id,r.id AS reversed_by,original.created AS reverses_date,correction.created AS reversed_by_date
     FROM documents d LEFT JOIN parties p ON p.id=d.party_id
     LEFT JOIN trade_reversals c ON c.id=d.id
     LEFT JOIN trade_reversals r ON r.original_id=d.id
-    WHERE d.kind IN (?,?) ORDER BY d.id DESC
+    LEFT JOIN documents original ON original.id=c.original_id
+    LEFT JOIN documents correction ON correction.id=r.id
+    WHERE d.kind IN (?,?) ORDER BY julianday(d.created) DESC,d.id DESC
   """,[sale?'sale':'purchase',sale?'sale_reversal':'purchase_reversal']);
 
   Future<int> reverseTrade({required int originalId,required bool sale,required bool credit,required int? partyId,required int expectedAmount,required String reason}) async {
@@ -344,12 +351,14 @@ class Ledger {
     ORDER BY d.id DESC
   """);
   Future<List<Map<String,Object?>>> statement(int partyId) => db.rawQuery("""
-    SELECT d.*, COALESCE(correction.original_id,tc.original_id) AS reverses_id, COALESCE(corrected.id,tr.id) AS reversed_by
+    SELECT d.*, COALESCE(correction.original_id,tc.original_id) AS reverses_id, COALESCE(corrected.id,tr.id) AS reversed_by, original.created AS reverses_date, reversal.created AS reversed_by_date
     FROM documents d
     LEFT JOIN settlement_reversals correction ON correction.id=d.id
     LEFT JOIN settlement_reversals corrected ON corrected.original_id=d.id
     LEFT JOIN trade_reversals tc ON tc.id=d.id
     LEFT JOIN trade_reversals tr ON tr.original_id=d.id
+    LEFT JOIN documents original ON original.id=COALESCE(correction.original_id,tc.original_id)
+    LEFT JOIN documents reversal ON reversal.id=COALESCE(corrected.id,tr.id)
     WHERE d.party_id=? AND d.credit=1 ORDER BY d.id
   """,[partyId]);
   Future<int> reverseSettlement({required int partyId,required int originalId,required int expectedAmount,required String reason}) async {

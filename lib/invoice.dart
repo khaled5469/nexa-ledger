@@ -52,16 +52,16 @@ class InvoiceSnapshot {
       ? 'Receipts are tracked at customer level; no invoice-specific outstanding is shown.'
       : 'Payments are tracked at supplier level; no purchase-specific outstanding is shown.';
   String get fingerprint => jsonEncode([
-    id,
-    sale,
-    partyId,
-    company,
-    customer,
-    created.toUtc().toIso8601String(),
-    credit,
-    total.toString(),
-    lines.map((l) => l.snapshot).toList(),
-  ]);
+        id,
+        sale,
+        partyId,
+        company,
+        customer,
+        created.toUtc().toIso8601String(),
+        credit,
+        total.toString(),
+        lines.map((l) => l.snapshot).toList(),
+      ]);
   String get postedAt => invoiceLocalDate(created);
   String get terms =>
       '${credit ? "Credit" : "Cash"} ${sale ? "sale" : "purchase"}';
@@ -100,108 +100,113 @@ Future<InvoiceSnapshot> _loadTradeReview(
   Database db,
   int id, {
   required bool sale,
-}) => db.transaction((tx) async {
-  final kind = sale ? 'sale' : 'purchase',
-      partyKind = sale ? 'customer' : 'supplier',
-      label = sale ? 'Invoice' : 'Purchase record';
-  if (id <= 0) throw StateError('Invalid $kind reference.');
-  final docs = await tx.query(
-    'documents',
-    where: 'id=? AND kind=?',
-    whereArgs: [id, kind],
-  );
-  if (docs.length != 1) throw StateError('Posted $kind not found.');
-  if ((await tx.query(
-    'trade_reversals',
-    where: 'original_id=?',
-    whereArgs: [id],
-  )).isNotEmpty)
-    throw StateError(
-      'This $kind was reversed. An active ${sale ? "invoice" : "purchase record"} cannot be shared.',
-    );
-  final doc = docs.single, credit = doc['credit'], amount = doc['total'];
-  final created = DateTime.tryParse(doc['created']?.toString() ?? '');
-  if (created == null ||
-      ![0, 1].contains(credit) ||
-      amount is! int ||
-      amount <= 0 ||
-      amount > 9000000000000000)
-    throw StateError('Posted $kind needs review.');
-  final companies = await tx.query('company', columns: ['name'], where: 'id=1');
-  if (companies.length != 1) throw StateError('Set up your company first.');
-  final company = _invoiceText(companies.single['name'], 'Company name');
-  var customer = sale ? 'Cash customer' : 'Unnamed cash supplier';
-  if (doc['party_id'] != null) {
-    final parties = await tx.query(
-      'parties',
-      columns: ['name'],
-      where: "id=? AND kind=?",
-      whereArgs: [doc['party_id'], partyKind],
-    );
-    if (parties.length != 1)
-      throw StateError('${sale ? "Customer" : "Supplier"} record is missing.');
-    customer = _invoiceText(
-      parties.single['name'],
-      sale ? 'Customer name' : 'Supplier name',
-    );
-  } else if (credit == 1) {
-    throw StateError('Credit $partyKind is missing.');
-  }
-  // LEFT JOIN prevents a damaged product reference from hiding an item.
-  final rows = await tx.rawQuery(
-    'SELECT l.qty,l.unit_price,l.cost,p.name,p.sku FROM document_lines l LEFT JOIN products p ON p.id=l.product_id WHERE l.document_id=? ORDER BY l.id LIMIT 1001',
-    [id],
-  );
-  if (rows.isEmpty || rows.length > 1000)
-    throw StateError('$label lines are missing or exceed the limit.');
-  final lines = <InvoiceLine>[];
-  var total = BigInt.zero, costTotal = BigInt.zero;
-  for (final r in rows) {
-    final qty = r['qty'], price = r['unit_price'], cost = r['cost'];
-    if (qty is! int ||
-        qty <= 0 ||
-        qty > 1000000 ||
-        price is! int ||
-        price <= 0 ||
-        price > 999999999 ||
-        cost is! int ||
-        cost < 0 ||
-        cost > 9000000000000000)
-      throw StateError('$label quantities or prices do not reconcile.');
-    final line = InvoiceLine(
-      _invoiceText(r['sku'], 'Product SKU'),
-      _invoiceText(r['name'], 'Product name'),
-      qty,
-      price,
-    );
-    if (!sale && BigInt.from(cost) != line.amount)
-      throw StateError("Purchase line cost does not match posted amount.");
-    lines.add(line);
-    total += line.amount;
-    costTotal += BigInt.from(cost);
-  }
-  if (total != BigInt.from(amount))
-    throw StateError('$label line totals do not match the posted $kind.');
-  final journal = await tx.query(
-    'journal',
-    columns: ['account', 'debit', 'credit'],
-    where: 'document_id=?',
-    whereArgs: [id],
-  );
-  if (!exactJournal(journal, tradeJournal(sale, credit == 1, total, costTotal)))
-    throw StateError('Posted $kind journal does not reconcile.');
-  return InvoiceSnapshot(
-    id: id,
-    sale: sale,
-    partyId: doc['party_id'] as int?,
-    company: company,
-    customer: customer,
-    created: created,
-    credit: credit == 1,
-    total: total,
-    lines: lines,
-  );
-}, exclusive: false);
+}) =>
+    db.transaction((tx) async {
+      final kind = sale ? 'sale' : 'purchase',
+          partyKind = sale ? 'customer' : 'supplier',
+          label = sale ? 'Invoice' : 'Purchase record';
+      if (id <= 0) throw StateError('Invalid $kind reference.');
+      final docs = await tx.query(
+        'documents',
+        where: 'id=? AND kind=?',
+        whereArgs: [id, kind],
+      );
+      if (docs.length != 1) throw StateError('Posted $kind not found.');
+      if ((await tx.query(
+        'trade_reversals',
+        where: 'original_id=?',
+        whereArgs: [id],
+      ))
+          .isNotEmpty)
+        throw StateError(
+          'This $kind was reversed. An active ${sale ? "invoice" : "purchase record"} cannot be shared.',
+        );
+      final doc = docs.single, credit = doc['credit'], amount = doc['total'];
+      final created = DateTime.tryParse(doc['created']?.toString() ?? '');
+      if (created == null ||
+          ![0, 1].contains(credit) ||
+          amount is! int ||
+          amount <= 0 ||
+          amount > 9000000000000000)
+        throw StateError('Posted $kind needs review.');
+      final companies =
+          await tx.query('company', columns: ['name'], where: 'id=1');
+      if (companies.length != 1) throw StateError('Set up your company first.');
+      final company = _invoiceText(companies.single['name'], 'Company name');
+      var customer = sale ? 'Cash customer' : 'Unnamed cash supplier';
+      if (doc['party_id'] != null) {
+        final parties = await tx.query(
+          'parties',
+          columns: ['name'],
+          where: "id=? AND kind=?",
+          whereArgs: [doc['party_id'], partyKind],
+        );
+        if (parties.length != 1)
+          throw StateError(
+              '${sale ? "Customer" : "Supplier"} record is missing.');
+        customer = _invoiceText(
+          parties.single['name'],
+          sale ? 'Customer name' : 'Supplier name',
+        );
+      } else if (credit == 1) {
+        throw StateError('Credit $partyKind is missing.');
+      }
+      // LEFT JOIN prevents a damaged product reference from hiding an item.
+      final rows = await tx.rawQuery(
+        'SELECT l.qty,l.unit_price,l.cost,p.name,p.sku FROM document_lines l LEFT JOIN products p ON p.id=l.product_id WHERE l.document_id=? ORDER BY l.id LIMIT 1001',
+        [id],
+      );
+      if (rows.isEmpty || rows.length > 1000)
+        throw StateError('$label lines are missing or exceed the limit.');
+      final lines = <InvoiceLine>[];
+      var total = BigInt.zero, costTotal = BigInt.zero;
+      for (final r in rows) {
+        final qty = r['qty'], price = r['unit_price'], cost = r['cost'];
+        if (qty is! int ||
+            qty <= 0 ||
+            qty > 1000000 ||
+            price is! int ||
+            price <= 0 ||
+            price > 999999999 ||
+            cost is! int ||
+            cost < 0 ||
+            cost > 9000000000000000)
+          throw StateError('$label quantities or prices do not reconcile.');
+        final line = InvoiceLine(
+          _invoiceText(r['sku'], 'Product SKU'),
+          _invoiceText(r['name'], 'Product name'),
+          qty,
+          price,
+        );
+        if (!sale && BigInt.from(cost) != line.amount)
+          throw StateError("Purchase line cost does not match posted amount.");
+        lines.add(line);
+        total += line.amount;
+        costTotal += BigInt.from(cost);
+      }
+      if (total != BigInt.from(amount))
+        throw StateError('$label line totals do not match the posted $kind.');
+      final journal = await tx.query(
+        'journal',
+        columns: ['account', 'debit', 'credit'],
+        where: 'document_id=?',
+        whereArgs: [id],
+      );
+      if (!exactJournal(
+          journal, tradeJournal(sale, credit == 1, total, costTotal)))
+        throw StateError('Posted $kind journal does not reconcile.');
+      return InvoiceSnapshot(
+        id: id,
+        sale: sale,
+        partyId: doc['party_id'] as int?,
+        company: company,
+        customer: customer,
+        created: created,
+        credit: credit == 1,
+        total: total,
+        lines: lines,
+      );
+    }, exclusive: false);
 
 const invoiceDisclaimer =
     'Development preview. Not an SST tax invoice or validated MyInvois e-Invoice.';
@@ -557,106 +562,107 @@ class _InvoicePageState extends State<InvoicePage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.sale ? 'Review invoice' : 'Review purchase record'),
-    ),
-    body: FutureBuilder<(InvoiceSnapshot?, String?)>(
-      future: data,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done)
-          return const Center(child: CircularProgressIndicator());
-        if (snapshot.data?.$1 == null)
-          return Center(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    snapshot.data?.$2 ??
-                        (widget.sale
-                            ? 'Invoice unavailable.'
-                            : 'Purchase record unavailable.'),
-                  ),
-                  OutlinedButton(
-                    onPressed: refresh,
-                    child: Text(
-                      widget.sale
-                          ? 'Refresh invoice'
-                          : 'Refresh purchase record',
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        final i = snapshot.data!.$1!;
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(i.company, style: Theme.of(context).textTheme.titleLarge),
-            Text(
-              '${i.title} ${i.reference}',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(i.postedAt),
-            Text(i.terms),
-            const SizedBox(height: 12),
-            Text(i.partyLabel),
-            Text(i.customer, style: Theme.of(context).textTheme.titleMedium),
-            const Divider(),
-            for (final l in i.lines)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      l.name,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(l.sku),
-                    Text('${l.qty} × ${money(l.price)}'),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Text(
-                        reportMoney(l.amount),
-                        style: Theme.of(context).textTheme.titleMedium,
+        appBar: AppBar(
+          title:
+              Text(widget.sale ? 'Review invoice' : 'Review purchase record'),
+        ),
+        body: FutureBuilder<(InvoiceSnapshot?, String?)>(
+          future: data,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done)
+              return const Center(child: CircularProgressIndicator());
+            if (snapshot.data?.$1 == null)
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        snapshot.data?.$2 ??
+                            (widget.sale
+                                ? 'Invoice unavailable.'
+                                : 'Purchase record unavailable.'),
                       ),
-                    ),
-                  ],
+                      OutlinedButton(
+                        onPressed: refresh,
+                        child: Text(
+                          widget.sale
+                              ? 'Refresh invoice'
+                              : 'Refresh purchase record',
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            const Divider(),
-            Text(
-              'Posted total: ${reportMoney(i.total)}',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            Text(i.disclaimer),
-            Text(i.nameNote),
-            if (i.credit) Text(i.settlementNote),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: busy ? null : () => share(i),
-              child: Text(
-                busy
-                    ? 'Preparing PDF…'
-                    : widget.sale
-                    ? 'Share PDF invoice'
-                    : 'Share purchase PDF',
-              ),
-            ),
-            OutlinedButton(
-              onPressed: busy ? null : refresh,
-              child: Text(
-                widget.sale ? 'Refresh invoice' : 'Refresh purchase record',
-              ),
-            ),
-          ],
-        );
-      },
-    ),
-  );
+              );
+            final i = snapshot.data!.$1!;
+            return ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(i.company, style: Theme.of(context).textTheme.titleLarge),
+                Text(i.title, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: 8),
+                Text(i.postedAt,
+                    style: Theme.of(context).textTheme.titleMedium),
+                Text('Reference ${i.reference}'),
+                Text(i.terms),
+                const SizedBox(height: 12),
+                Text(i.partyLabel),
+                Text(i.customer,
+                    style: Theme.of(context).textTheme.titleMedium),
+                const Divider(),
+                for (final l in i.lines)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          l.name,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        Text(l.sku),
+                        Text('${l.qty} × ${money(l.price)}'),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: Text(
+                            reportMoney(l.amount),
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const Divider(),
+                Text(
+                  'Posted total: ${reportMoney(i.total)}',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 12),
+                Text(i.disclaimer),
+                Text(i.nameNote),
+                if (i.credit) Text(i.settlementNote),
+                const SizedBox(height: 12),
+                FilledButton(
+                  onPressed: busy ? null : () => share(i),
+                  child: Text(
+                    busy
+                        ? 'Preparing PDF…'
+                        : widget.sale
+                            ? 'Share PDF invoice'
+                            : 'Share purchase PDF',
+                  ),
+                ),
+                OutlinedButton(
+                  onPressed: busy ? null : refresh,
+                  child: Text(
+                    widget.sale ? 'Refresh invoice' : 'Refresh purchase record',
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      );
 }

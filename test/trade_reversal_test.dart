@@ -6,8 +6,11 @@ import 'package:nexaledger/report_data.dart';
 import 'package:nexaledger/restore.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-Future<Database> makeTradeDb(String path,
-        {int version = 9, DatabaseFactory? factory}) =>
+Future<Database> makeTradeDb(
+  String path, {
+  int version = 10,
+  DatabaseFactory? factory,
+}) =>
     (factory ?? databaseFactoryFfi).openDatabase(
       path,
       options: OpenDatabaseOptions(
@@ -26,10 +29,12 @@ Future<Database> makeTradeDb(String path,
           await migrateSettlementReversals(db);
           if (version >= 8) await migrateTradeReversals(db);
           if (version >= 9) await migrateProductDetails(db);
+          if (version >= 10) await migrateProductDates(db);
         },
         onUpgrade: (db, old, next) async {
           if (old < 8 && next >= 8) await migrateTradeReversals(db);
           if (old < 9 && next >= 9) await migrateProductDetails(db);
+          if (old < 10 && next >= 10) await migrateProductDates(db);
         },
       ),
     );
@@ -308,23 +313,28 @@ void main() {
         reason: 'Correct purchase',
       );
       await l.trade(
-          sale: false,
-          credit: false,
-          lines: [TradeLine(product, 3, 99), TradeLine(product, 1, 100)]);
-      final customer = await source
-          .insert('parties', {'kind': 'customer', 'name': 'Sample buyer'});
+        sale: false,
+        credit: false,
+        lines: [TradeLine(product, 3, 99), TradeLine(product, 1, 100)],
+      );
+      final customer = await source.insert('parties', {
+        'kind': 'customer',
+        'name': 'Sample buyer',
+      });
       final sale = await l.trade(
-          sale: true,
-          credit: true,
-          partyId: customer,
-          lines: [TradeLine(product, 1, 300), TradeLine(product, 1, 300)]);
+        sale: true,
+        credit: true,
+        partyId: customer,
+        lines: [TradeLine(product, 1, 300), TradeLine(product, 1, 300)],
+      );
       await l.reverseTrade(
-          originalId: sale,
-          sale: true,
-          credit: true,
-          partyId: customer,
-          expectedAmount: 600,
-          reason: 'Correct sale');
+        originalId: sale,
+        sale: true,
+        credit: true,
+        partyId: customer,
+        expectedAmount: 600,
+        reason: 'Correct sale',
+      );
       expect((await source.query('products')).single['stock_value'], 397);
       final snapshot = await RestoreSnapshot.read(
         path,
@@ -378,34 +388,62 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('trade-latest-');
     final path = '${dir.path}/test.db', source = await makeTradeDb(path);
     try {
-      final product = await source
-          .insert('products', {'sku': 'P', 'name': 'Sample', 'price': 200});
+      final product = await source.insert('products', {
+        'sku': 'P',
+        'name': 'Sample',
+        'price': 200,
+      });
       final l = Ledger(source);
       final purchase = await l.trade(
-          sale: false, credit: false, lines: [TradeLine(product, 5, 100)]);
+        sale: false,
+        credit: false,
+        lines: [TradeLine(product, 5, 100)],
+      );
       await l.trade(
-          sale: true, credit: false, lines: [TradeLine(product, 1, 200)]);
+        sale: true,
+        credit: false,
+        lines: [TradeLine(product, 1, 200)],
+      );
       // Later purchase supplies enough stock to make a fabricated correction
       // balance numerically, but cannot undo the intervening COGS history.
       await l.trade(
-          sale: false, credit: false, lines: [TradeLine(product, 5, 100)]);
+        sale: false,
+        credit: false,
+        lines: [TradeLine(product, 5, 100)],
+      );
       final rev = await source.insert('documents', {
         'kind': 'purchase_reversal',
         'created': DateTime.now().toUtc().toIso8601String(),
         'total': 500,
         'credit': 0,
-        'memo': 'Fabricated correction'
+        'memo': 'Fabricated correction',
       });
-      await source
-          .insert('trade_reversals', {'id': rev, 'original_id': purchase});
-      await source.insert('journal',
-          {'document_id': rev, 'account': '1000', 'debit': 500, 'credit': 0});
-      await source.insert('journal',
-          {'document_id': rev, 'account': '1200', 'debit': 0, 'credit': 500});
-      await source.update('products', {'qty': 4, 'stock_value': 400},
-          where: 'id=?', whereArgs: [product]);
-      await expectLater(RestoreSnapshot.read(path, factory: databaseFactoryFfi),
-          throwsFormatException);
+      await source.insert('trade_reversals', {
+        'id': rev,
+        'original_id': purchase,
+      });
+      await source.insert('journal', {
+        'document_id': rev,
+        'account': '1000',
+        'debit': 500,
+        'credit': 0,
+      });
+      await source.insert('journal', {
+        'document_id': rev,
+        'account': '1200',
+        'debit': 0,
+        'credit': 500,
+      });
+      await source.update(
+        'products',
+        {'qty': 4, 'stock_value': 400},
+        where: 'id=?',
+        whereArgs: [product],
+      );
+      await expectLater(
+        RestoreSnapshot.read(path, factory: databaseFactoryFfi),
+        throwsFormatException,
+      );
     } finally {
       await source.close();
       await dir.delete(recursive: true);

@@ -80,9 +80,11 @@ void main() {
           );
           expect((await db.query('products')).single['qty'], 3);
         });
-        expect(find.textContaining('Reverses #$sale'), findsOneWidget);
-        expect(find.text('Reversed by #${sale + 1}'), findsOneWidget);
+        expect(find.textContaining('Reverses posting on '), findsOneWidget);
+        expect(find.textContaining('Reversed on '), findsOneWidget);
         expect(find.text('Review invoice'), findsNothing);
+        expect(find.textContaining('Document #'), findsNothing);
+        expect(find.textContaining('Reversal #'), findsNothing);
         expect(action, findsNothing);
         expect(tester.takeException(), isNull);
       } finally {

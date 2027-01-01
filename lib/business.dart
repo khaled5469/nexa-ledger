@@ -7,6 +7,7 @@ import 'stock_count.dart';
 import 'master_data.dart';
 import 'catalog.dart';
 import 'product_editor.dart';
+import 'record_dates.dart';
 
 /// Local text filtering never mutates, renumbers or reorders posted records.
 List<Map<String,Object?>> searchBusinessRows(List<Map<String,Object?>> rows,String query,{required bool inventory,required bool trade,bool outOfStock=false,bool lowStockOnly=false}) {
@@ -14,7 +15,7 @@ List<Map<String,Object?>> searchBusinessRows(List<Map<String,Object?>> rows,Stri
   return rows.where((r){
     if(inventory&&outOfStock&&r['qty']!=0)return false;
     if(inventory&&lowStockOnly&&!isLowStock(r))return false;
-    final fields=inventory?[r['name'],r['sku'],r['barcode'],r['brand'],r['category'],r['unit'],r['description']]:trade?[r['id'],'#${r['id']}',r['created'],r['party_name'],r['kind'],r['memo'],r['reverses_id'],r['reversed_by'],r['credit']==1?'credit':'cash']:[r['name'],r['phone']];
+    final fields=inventory?[r['name'],r['sku'],r['barcode'],r['brand'],r['category'],r['unit'],r['description'],r['created_at'],r['updated_at'],recordDate(r['created_at']),recordDate(r['updated_at'])]:trade?[r['id'],'#${r['id']}',r['created'],recordDate(r['created']),r['party_name'],r['kind'],r['memo'],r['reverses_id'],r['reversed_by'],r['credit']==1?'credit':'cash']:[r['name'],r['phone']];
     final haystack=fields.where((f)=>f!=null).join(' ').toLowerCase();
     return tokens.every(haystack.contains);
   }).toList(growable:false);
@@ -58,9 +59,9 @@ class _BusinessPageState extends State<BusinessPage> {
     setState(()=>busy=true);
     try{
       if(trade){
-        final id=await Ledger(widget.db).trade(sale:sale,credit:credit,partyId:party,lines:List.of(cart));
+        await Ledger(widget.db).trade(sale:sale,credit:credit,partyId:party,lines:List.of(cart));
         if(mounted)setState((){cart.clear();});
-        message('Posted document #$id');
+        message(sale?'Sale posted.':'Purchase posted.');
       }else{
         final master=MasterData(widget.db);
         await master.addParty(kind,name.text,code.text);
@@ -107,6 +108,7 @@ class _BusinessPageState extends State<BusinessPage> {
         Text('${money(r['price'] as int)} / ${details.unit}',style:Theme.of(context).textTheme.bodyMedium?.copyWith(fontWeight:FontWeight.w600)),
         Text(stock==0?'Out of stock':low?'Low stock · $stock ${details.unit}':'In stock · $stock ${details.unit}',style:TextStyle(color:stock==0||low?colors.error:colors.primary)),
         Text('Book value ${money(r['stock_value'] as int)}',style:Theme.of(context).textTheme.bodySmall),
+        Text(r['updated_at']==null?'Details date not recorded':'Details updated ${recordDate(r['updated_at'])}',style:Theme.of(context).textTheme.bodySmall),
       ]),
       trailing:masterEditButton(r),
       onTap:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:r['id'] as int)));if(mounted)await load();},
@@ -123,7 +125,7 @@ class _BusinessPageState extends State<BusinessPage> {
       final note=await showDialog<String>(context:context,builder:(context)=>AlertDialog(
         scrollable:true,title:Text('Reverse ${sale?'sale':'purchase'}?'),
         content:Form(key:form,child:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-          Text("#$id · ${money(amount)}\n${row['party_name']??'No named party'} · ${row['credit']==1?'Credit':'Cash'}\n\nThis posts the full opposite transaction with the original stock cost. The original stays in history. Later stock activity blocks reversal. A credit reversal must not make outstanding negative; receipts/payments are not allocated to individual invoices. Use only for an incorrect posting or actual full reversal. No money is transferred."),
+          Text("${recordDate(row['created'])} · ${money(amount)}\n${row['party_name']??'No named party'} · ${row['credit']==1?'Credit':'Cash'}\n\nThis posts the full opposite transaction with the original stock cost. The original stays in history. Later stock activity blocks reversal. A credit reversal must not make outstanding negative; receipts/payments are not allocated to individual invoices. Use only for an incorrect posting or actual full reversal. No money is transferred."),
           TextFormField(key:const Key('trade-correction-reason'),maxLength:250,onChanged:(v)=>reason=v,decoration:const InputDecoration(labelText:'Correction reason'),validator:(v)=>v==null||v.trim().isEmpty?'Reason required':null),
         ])),
         actions:[
@@ -132,9 +134,9 @@ class _BusinessPageState extends State<BusinessPage> {
         ],
       ));
       if(note==null||!mounted)return;
-      final correction=await Ledger(widget.db).reverseTrade(originalId:id,sale:sale,credit:row['credit']==1,partyId:row['party_id'] as int?,expectedAmount:amount,reason:note);
+      await Ledger(widget.db).reverseTrade(originalId:id,sale:sale,credit:row['credit']==1,partyId:row['party_id'] as int?,expectedAmount:amount,reason:note);
       await load();
-      message('Reversal #$correction posted.');
+      message('Reversal posted.');
     }on StateError catch(e){
       await load();message('${e.message} No records changed.');
     }catch(_){
@@ -143,12 +145,13 @@ class _BusinessPageState extends State<BusinessPage> {
   }
   Widget postedTrade(Map<String,Object?> row){
     final reversed=row['reversed_by']!=null,isReversal=row['reverses_id']!=null;
-    final label=isReversal?'Reversal':'Document';
+    final label=isReversal?'Reversal':sale?'Sale':'Purchase';
     return Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-      Text("$label #${row['id']} · ${money(row['total'] as int)}",style:Theme.of(context).textTheme.titleMedium),
-      Text("${row['created']} · ${row['credit']==1?'Credit':'Cash'}${row['party_name']!=null?' · ${row['party_name']}':''}"),
-      if(reversed)Text("Reversed by #${row['reversed_by']}"),
-      if(isReversal)Text("Reverses #${row['reverses_id']} · ${row['memo']}"),
+      Text("$label · ${money(row['total'] as int)}",style:Theme.of(context).textTheme.titleMedium),
+      Text(recordDate(row['created']),style:Theme.of(context).textTheme.titleSmall),
+      Text("${row['credit']==1?'Credit':'Cash'}${row['party_name']!=null?' · ${row['party_name']}':''}"),
+      if(reversed)Text("Reversed on ${recordDate(row['reversed_by_date'])}"),
+      if(isReversal)Text("Reverses posting on ${recordDate(row['reverses_date'])} · ${row['memo']}"),
       if(!reversed&&!isReversal)...[
         OutlinedButton(key:ValueKey("review-${sale?"invoice":"purchase"}-${row['id']}"),onPressed:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>InvoicePage(db:widget.db,id:row['id'] as int,sale:sale)));if(mounted)await load();},child:Text(sale?'Review invoice':'Review purchase record')),
         OutlinedButton(key:ValueKey("reverse-trade-${row['id']}"),onPressed:busy?null:()=>reverseTrade(row),child:const Text('Reverse transaction')),
@@ -182,7 +185,7 @@ class _BusinessPageState extends State<BusinessPage> {
       const Divider(),const Text('Posted transactions'),
     ]else if(inventory)...[
       Text('Product catalogue',style:Theme.of(context).textTheme.headlineSmall),
-      Text('${rows.length} products · ${rows.where((r)=>r['qty']==0).length} out of stock · ${rows.where(isLowStock).length} low stock'),
+      const Text('Product details are dated when saved.'),
       const SizedBox(height:12),
       FilledButton.icon(onPressed:busy?null:()=>openProductEditor(),icon:const Icon(Icons.add),label:const Text('Add product')),
       const SizedBox(height:12),
@@ -198,7 +201,7 @@ class _BusinessPageState extends State<BusinessPage> {
       const Divider(),const Text('Posted ledger balances'),
     ],
     if(!accounting)...[
-      TextField(key:const Key('record-search'),controller:search,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:inventory?'Search name, SKU, barcode or category':trade?'Search document, date or party':'Search name or phone',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(tooltip:'Clear search',icon:const Icon(Icons.clear),onPressed:()=>setState(()=>search.clear())),border:const OutlineInputBorder())),
+      TextField(key:const Key('record-search'),controller:search,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:inventory?'Search name, SKU, barcode or date':trade?'Search document, date or party':'Search name or phone',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(tooltip:'Clear search',icon:const Icon(Icons.clear),onPressed:()=>setState(()=>search.clear())),border:const OutlineInputBorder())),
       if(inventory)SwitchListTile(title:const Text('Out of stock only'),value:outOfStock,onChanged:(v)=>setState((){outOfStock=v;if(v)lowStockOnly=false;})),
       if(inventory)SwitchListTile(title:const Text('Low stock only'),value:lowStockOnly,onChanged:(v)=>setState((){lowStockOnly=v;if(v)outOfStock=false;})),
       if(visibleRows.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No matching records')),

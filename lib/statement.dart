@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'ledger.dart';
+import 'record_dates.dart';
 import 'report_data.dart';
 
 class StatementPage extends StatefulWidget {
@@ -182,7 +183,15 @@ class _StatementPageState extends State<StatementPage> {
       'sale_reversal': 'Sale reversal',
       'purchase_reversal': 'Purchase reversal',
     };
-    return "${labels[row['kind']] ?? row['kind']} #${row['id']}";
+    final label = labels[row['kind']] ?? row['kind'];
+    return [
+      'sale',
+      'purchase',
+      'sale_reversal',
+      'purchase_reversal',
+    ].contains(row['kind'])
+        ? label.toString()
+        : "$label #${row['id']}";
   }
 
   @override
@@ -227,12 +236,21 @@ class _StatementPageState extends State<StatementPage> {
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
                           Text(
-                              "${r['created']} · Balance ${reportMoney(balance)}"),
+                            "${recordDate(r['created'])} · Balance ${reportMoney(balance)}",
+                          ),
                           if (reversed)
-                            Text("Reversed by #${r['reversed_by']}"),
+                            Text(
+                              r['kind'] == 'sale' || r['kind'] == 'purchase'
+                                  ? "Reversed on ${recordDate(r['reversed_by_date'])}"
+                                  : "Reversed by #${r['reversed_by']}",
+                            ),
                           if (r['reverses_id'] != null)
                             Text(
-                                "Reverses #${r['reverses_id']} · ${r['memo']}"),
+                              r['kind'] == 'sale_reversal' ||
+                                      r['kind'] == 'purchase_reversal'
+                                  ? "Reverses posting on ${recordDate(r['reverses_date'])} · ${r['memo']}"
+                                  : "Reverses #${r['reverses_id']} · ${r['memo']}",
+                            ),
                           if (isOriginal && !reversed)
                             OutlinedButton(
                               key: ValueKey("reverse-settlement-${r['id']}"),

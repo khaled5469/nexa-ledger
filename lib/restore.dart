@@ -19,6 +19,7 @@ class RestoreSnapshot {
     'parties':['id','kind','name','phone'],
     'products':['id','sku','name','price','qty','stock_value'],
     'product_details':['id','category','brand','barcode','unit','description','reorder_level'],
+    'product_dates':['id','created_at','updated_at'],
     'documents':['id','kind','party_id','created','total','credit','memo'],
     'document_lines':['id','document_id','product_id','qty','unit_price','cost'],
     'journal':['id','document_id','account','debit','credit'],
@@ -28,7 +29,7 @@ class RestoreSnapshot {
     'settlement_reversals':['id','original_id'],
     'trade_reversals':['id','original_id'],
   };
-  static const limits = {'company':1,'parties':20000,'products':20000,'product_details':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000};
+  static const limits = {'company':1,'parties':20000,'products':20000,'product_details':20000,'product_dates':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000};
 
   static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
     final size=await File(path).length();
@@ -36,16 +37,16 @@ class RestoreSnapshot {
     final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
     try {
       final version=await db.getVersion();
-      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6/v7/v8/v9 database backups are supported.');
+      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6/v7/v8/v9/v10 database backups are supported.');
       final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
       final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
-      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')&&(version>=9||name!='product_details')).toSet();
+      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')&&(version>=9||name!='product_details')&&(version>=10||name!='product_dates')).toSet();
       if(tableNames.length!=expectedTables.length||!tableNames.containsAll(expectedTables)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
       final integrity=await db.rawQuery('PRAGMA integrity_check');
       if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
       final data=<String,List<Map<String,Object?>>>{};
       for(final entry in columns.entries){
-        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)||(entry.key=='product_details'&&version<9)){data[entry.key]=[];continue;}
+        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)||(entry.key=='product_details'&&version<9)||(entry.key=='product_dates'&&version<10)){data[entry.key]=[];continue;}
         final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
         final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
         if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
@@ -79,6 +80,16 @@ class RestoreSnapshot {
     bool detailText(Object? v,int limit,{bool blank=true})=>v is String&&v.length<=limit&&v==v.trim()&&(blank||v.isNotEmpty)&&!RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]').hasMatch(v);
     for(final r in tables['product_details']!){
       if(!productsById.containsKey(r['id'])||!detailText(r['category'],120)||!detailText(r['brand'],120)||!detailText(r['barcode'],120)||!detailText(r['unit'],60,blank:false)||!detailText(r['description'],500)||!(r['reorder_level'] is int)||!natural(r['reorder_level'])||(r['reorder_level'] as int)>100000000||(r['barcode']!=''&&!barcodes.add(r['barcode'])))fail();
+    }
+    bool utcTimestamp(Object? v) {
+      if(v is! String || v.length>40) return false;
+      final parsed=DateTime.tryParse(v);
+      return parsed!=null&&parsed.isUtc&&parsed.toIso8601String()==v;
+    }
+    for(final r in tables['product_dates']!){
+      final created=r['created_at'],updated=r['updated_at'];
+      if(!productsById.containsKey(r['id'])||!utcTimestamp(updated)||
+         (created!=null&&!utcTimestamp(created)))fail();
     }
     final docs={for(final r in tables['documents']!)r['id']:r};
     final totals=<Object?,BigInt>{},costs=<Object?,BigInt>{};
@@ -294,7 +305,8 @@ class RestoreSnapshot {
     await db.transaction((tx) async {
       final version=(await tx.rawQuery('PRAGMA user_version')).single.values.single as int;
       if(version<9&&tables['product_details']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring detailed product data.');
-      final active=columns.keys.where((t)=>version>=9||t!='product_details').toList();
+      if(version<10&&tables['product_dates']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring dated products.');
+      final active=columns.keys.where((t)=>(version>=9||t!='product_details')&&(version>=10||t!='product_dates')).toList();
       for(final table in active.reversed) {await tx.delete(table);}
       for(final table in active){
         for(final row in tables[table]!) {await tx.insert(table,row);}

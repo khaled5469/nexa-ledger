@@ -1,7 +1,7 @@
 # NexaLedger
 Offline-first Android business management and wholesale accounting development preview. See [status and roadmap](docs/STATUS.md).
 
-Install Flutter, run `flutter pub get`, `flutter analyze lib`, and `flutter test`. CI creates the Android platform scaffold and builds a development APK. Use sample data only; verified v2/v3/v4/v5/v6/v7/v8/v9 backup restore is in development; production security remains incomplete.
+Install Flutter, run `flutter pub get`, `flutter analyze lib`, and `flutter test`. CI creates the Android platform scaffold and builds a development APK. Use sample data only; verified v2/v3/v4/v5/v6/v7/v8/v9/v10 backup restore is in development; production security remains incomplete.
 
 The company home shows posted cash, month's sales and profit/loss to date, receivables, payables and inventory book value. Stock count and out-of-stock count reflect the current product records. The overview refreshes when you return from a module; search by name/SKU, contact/phone, or posted document/date/party. Search is local and never changes underlying records.
 
@@ -19,3 +19,5 @@ Master records: tap the company pencil on Home, or the pencil beside an inventor
 Purchase review: from Purchases, open a posted unreversed document to review the named supplier (or unnamed cash supplier), exact posted quantities/price/total, cash or credit terms and local date. Its reconciled A4 PDF is an internal purchase record, not the supplier's official invoice, tax document or payment request. Supplier payments are not individually allocated. As with sales, current master names and SKUs are shown; posted amounts are retained; changed or reversed documents must be reviewed again before sharing. All generation remains offline.
 
 Product catalogue (schema v9): the full-page Add/Edit product form groups identification, price and stock, and organization fields. Enter name, SKU and selling price, plus optional barcode, category, brand, stock unit label, description/specification and reorder threshold. Barcode and SKU uniqueness are exact and preserve leading zeros. Unit is a descriptive label for whole quantities, not pack conversion. Low-stock and out-of-stock filters, catalogue search and actual stock/book value cards simplify inventory. Product metadata is additive and linked by product ID; old backups migrate without altering posting history.
+
+Date-based records (schema v10): product creation and detail edit dates are recorded automatically in UTC and shown in local time; old products have unknown creation dates until a real edit is recorded. Sales and purchases display their actual posting date, including correction dates, instead of sequential record labels. Immutable IDs and invoice references remain intact. Backups preserve timestamps and restore earlier schemas without inventing history.
