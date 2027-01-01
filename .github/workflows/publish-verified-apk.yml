@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build30]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '2632614dfa89a691351614e2b75d92e3e4fa3145a3d9d86474d061c36cb04ef5  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '4291641611a7797032f35b766ae1e62c795a3b39e19b16be6b8bb3c9fdb9e1dd  NexaLedger.apk' | sha256sum -c -
+          gh release create development-30 NexaLedger.apk -R "$GH_REPO" --target 2f1f8125585222905545ca63418aee7c5254e7bc --title 'NexaLedger development build 30 (0.1.10)' --notes 'Development preview: reconciled invoice review, exact posted amounts, multi-page A4 PDFs with local dates and repeated headings, bundled offline fonts, no active PDF sharing for reversed or stale sales. 53 tests passed. Same signer as builds 21–29; export a verified backup before updating. Not a statutory tax or MyInvois invoice; real Android share and device validation pending.' --latest
