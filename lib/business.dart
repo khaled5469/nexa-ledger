@@ -5,6 +5,17 @@ import 'statement.dart';
 import 'invoice.dart';
 import 'stock_count.dart';
 
+/// Local text filtering never mutates, renumbers or reorders posted records.
+List<Map<String,Object?>> searchBusinessRows(List<Map<String,Object?>> rows,String query,{required bool inventory,required bool trade,bool outOfStock=false}) {
+  final tokens=query.trim().toLowerCase().split(RegExp(r'\s+')).where((t)=>t.isNotEmpty);
+  return rows.where((r){
+    if(inventory&&outOfStock&&r['qty']!=0)return false;
+    final fields=inventory?[r['name'],r['sku']]:trade?[r['id'],'#${r['id']}',r['created'],r['party_name'],r['credit']==1?'credit':'cash']:[r['name'],r['phone']];
+    final haystack=fields.where((f)=>f!=null).join(' ').toLowerCase();
+    return tokens.every(haystack.contains);
+  }).toList(growable:false);
+}
+
 class BusinessPage extends StatefulWidget {
   const BusinessPage({super.key,required this.db,required this.module});
   final Database db;
@@ -20,16 +31,17 @@ class _BusinessPageState extends State<BusinessPage> {
   String get kind=>widget.module=='Customers'?'customer':'supplier';
   List<Map<String,Object?>> rows=[],products=[],parties=[];
   final cart=<TradeLine>[];
-  bool credit=false,busy=false;
+  bool credit=false,busy=false,outOfStock=false;
+  final search=TextEditingController();
   int? party,product;
   final name=TextEditingController(),code=TextEditingController(),price=TextEditingController(),qty=TextEditingController(text:'1');
   @override
   void initState(){super.initState();load();}
   @override
-  void dispose(){name.dispose();code.dispose();price.dispose();qty.dispose();super.dispose();}
+  void dispose(){name.dispose();code.dispose();price.dispose();qty.dispose();search.dispose();super.dispose();}
   Future<void> load() async {
     try {
-      final data=accounting?await Ledger(widget.db).balances():inventory?await widget.db.query('products',orderBy:'name'):trade?await widget.db.query('documents',where:'kind=?',whereArgs:[sale?'sale':'purchase'],orderBy:'id DESC'):await widget.db.query('parties',where:'kind=?',whereArgs:[kind],orderBy:'name');
+      final data=accounting?await Ledger(widget.db).balances():inventory?await widget.db.query('products',orderBy:'name'):trade?await widget.db.rawQuery('SELECT d.*, p.name AS party_name FROM documents d LEFT JOIN parties p ON d.party_id=p.id WHERE d.kind=? ORDER BY d.id DESC',[sale?'sale':'purchase']):await widget.db.query('parties',where:'kind=?',whereArgs:[kind],orderBy:'name');
       final p=await widget.db.query('products',orderBy:'name');
       final a=await widget.db.query('parties',where:'kind=?',whereArgs:[sale?'customer':'supplier'],orderBy:'name');
       if(mounted)setState((){rows=data;products=p;parties=a;});
@@ -71,7 +83,9 @@ class _BusinessPageState extends State<BusinessPage> {
   Widget field(TextEditingController c,String label,{bool numeric=false})=>Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:c,enabled:!busy,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:label,border:const OutlineInputBorder())));
   String productName(int id)=>products.firstWhere((p)=>p['id']==id,orElse:()=>{'name':'Unknown'})['name'].toString();
   @override
-  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.module)),body:ListView(padding:const EdgeInsets.all(16),children:[
+  Widget build(BuildContext context){
+    final visibleRows=accounting?rows:searchBusinessRows(rows,search.text,inventory:inventory,trade:trade,outOfStock:outOfStock);
+    return Scaffold(appBar:AppBar(title:Text(widget.module)),body:ListView(padding:const EdgeInsets.all(16),children:[
     if(trade)...[
       DropdownButtonFormField<int>(value:party,isExpanded:true,decoration:InputDecoration(labelText:sale?'Customer (optional for cash)':'Supplier (optional for cash)'),items:[const DropdownMenuItem<int>(value:null,child:Text('None')),for(final p in parties)DropdownMenuItem<int>(value:p['id'] as int,child:Text(p['name'].toString()))],onChanged:busy?null:(v)=>setState(()=>party=v)),
       SwitchListTile(title:const Text('Credit transaction'),value:credit,onChanged:busy?null:(v)=>setState(()=>credit=v)),
@@ -91,10 +105,16 @@ class _BusinessPageState extends State<BusinessPage> {
       for(final a in accounts.entries)ListTile(title:Text('${a.key} · ${a.value}')),
       const Divider(),const Text('Posted ledger balances'),
     ],
-    for(final r in rows)
+    if(!accounting)...[
+      TextField(key:const Key('record-search'),controller:search,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:inventory?'Search name or SKU':trade?'Search document, date or party':'Search name or phone',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(tooltip:'Clear search',icon:const Icon(Icons.clear),onPressed:()=>setState(()=>search.clear())),border:const OutlineInputBorder())),
+      if(inventory)SwitchListTile(title:const Text('Out of stock only'),value:outOfStock,onChanged:(v)=>setState(()=>outOfStock=v)),
+      if(visibleRows.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No matching records')),
+    ],
+    for(final r in visibleRows)
       if(accounting)ListTile(title:Text(accounts[r['account']]??r['account'].toString()),subtitle:Text('Debit ${money(r['debit'] as int)} · Credit ${money(r['credit'] as int)}'))
-      else if(trade)ListTile(title:Text("Document #${r['id']} · ${money(r['total'] as int)}"),subtitle:Text("${r['created']} · ${r['credit']==1?'Credit':'Cash'}"),trailing:sale?IconButton(tooltip:'Share PDF invoice',icon:const Icon(Icons.picture_as_pdf),onPressed:() async {try{await shareInvoice(widget.db,r['id'] as int);}catch(e){message(e.toString());}}):null)
+      else if(trade)ListTile(title:Text("Document #${r['id']} · ${money(r['total'] as int)}"),subtitle:Text("${r['created']} · ${r['credit']==1?'Credit':'Cash'}${r['party_name']!=null?' · ${r['party_name']}':''}"),trailing:sale?IconButton(tooltip:'Share PDF invoice',icon:const Icon(Icons.picture_as_pdf),onPressed:() async {try{await shareInvoice(widget.db,r['id'] as int);}catch(e){message(e.toString());}}):null)
       else if(inventory)ListTile(title:Text(r['name'].toString()),subtitle:Text("${r['sku']} · Stock ${r['qty']} · ${money(r['price'] as int)}\nStock value ${money(r['stock_value'] as int)}"),trailing:const Icon(Icons.chevron_right),onTap:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:r['id'] as int)));if(mounted)await load();})
       else ListTile(title:Text(r['name'].toString()),subtitle:Text(r['phone'].toString()),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StatementPage(ledger:Ledger(widget.db),partyId:r['id'] as int,name:r['name'].toString(),customer:kind=='customer')))),
   ]));
+  }
 }

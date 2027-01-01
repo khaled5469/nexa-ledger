@@ -4,6 +4,7 @@ import 'app_lock.dart';
 import 'ledger.dart';
 import 'business.dart';
 import 'reports.dart';
+import 'dashboard.dart';
 import 'backup.dart';
 import 'cash_operations.dart';
 import 'package:sqflite/sqflite.dart';
@@ -56,13 +57,14 @@ class _CompanyHomeState extends State<CompanyHome> {
   String? error;
   bool loading = true;
   bool saving = false;
+  Future<DashboardSnapshot>? dashboard;
   @override
   void initState() { super.initState(); load(); }
   Future<void> load() async {
     try {
       final rows = await widget.db.query('company', where: 'id = 1');
       if (!mounted) return;
-      setState(() { company = rows.isEmpty ? null : rows.first['name'] as String; loading = false; error=null; });
+      setState(() { company = rows.isEmpty ? null : rows.first['name'] as String; dashboard=company==null?null:loadDashboard(widget.db); loading = false; error=null; });
     } catch (e) { if (mounted) setState(() { error = 'Could not read company data.'; loading = false; }); }
   }
   Future<void> save() async {
@@ -71,10 +73,17 @@ class _CompanyHomeState extends State<CompanyHome> {
     setState(() { saving = true; error = null; });
     try {
       await widget.db.insert('company', {'id': 1, 'name': name}, conflictAlgorithm: ConflictAlgorithm.replace);
-      if (mounted) setState(() { company = name; });
+      if (mounted) setState(() { company = name; dashboard=loadDashboard(widget.db); });
     } catch (e) { if (mounted) setState(() { error = 'Could not save company.'; }); }
     finally { if (mounted) setState(() { saving = false; }); }
   }
+  void refreshDashboard(){if(mounted&&company!=null)setState(()=>dashboard=loadDashboard(widget.db));}
+  Future<void> openPage(Widget page) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>page));
+    refreshDashboard();
+  }
+  Future<void> openModule(String module)=>openPage(BusinessPage(db:widget.db,module:module));
+  Future<void> openReports()=>openPage(ReportsPage(db:widget.db));
   Future<void> openBackup() async {
     final restored=await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(builder:(_)=>BackupPage(db:widget.db)));
     if(restored==true&&mounted)await load();
@@ -100,11 +109,16 @@ class _CompanyHomeState extends State<CompanyHome> {
           const Text('Malaysia · MYR'),
           const SizedBox(height: 16),
           const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Development preview — use sample data only.'))),
-          ListTile(leading: const Icon(Icons.assessment_outlined), title: const Text('Financial reports'), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => ReportsPage(db: widget.db)))),
-          ListTile(leading: const Icon(Icons.account_balance_wallet_outlined), title: const Text('Cash operations'), subtitle: const Text('Capital, expenses and owner drawings'), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => CashOperationsPage(ledger: Ledger(widget.db))))),
+          Wrap(spacing:8,runSpacing:8,children:[
+            ActionChip(avatar:const Icon(Icons.point_of_sale,size:18),label:const Text('Point of sale'),onPressed:()=>openModule('Point of Sale')),
+            ActionChip(avatar:const Icon(Icons.shopping_cart_outlined,size:18),label:const Text('Purchases'),onPressed:()=>openModule('Purchases')),
+            ActionChip(avatar:const Icon(Icons.inventory_2_outlined,size:18),label:const Text('Inventory'),onPressed:()=>openModule('Inventory')),
+          ]),
+          if(dashboard!=null) DashboardOverview(snapshot:dashboard!,onRefresh:refreshDashboard,onInventory:()=>openModule('Inventory'),onReports:openReports),
+          ListTile(leading: const Icon(Icons.account_balance_wallet_outlined), title: const Text('Cash operations'), subtitle: const Text('Capital, expenses and owner drawings'), onTap: () => openPage(CashOperationsPage(ledger: Ledger(widget.db)))),
           ListTile(leading: const Icon(Icons.backup_outlined), title: const Text('Backup & restore'), onTap: openBackup),
           for (final module in ['Point of Sale','Sales','Purchases','Inventory','Customers','Suppliers','Accounting'])
-            ListTile(leading: const Icon(Icons.chevron_right), title: Text(module), onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => BusinessPage(db: widget.db, module: module)))),
+            ListTile(leading: const Icon(Icons.chevron_right), title: Text(module), onTap: () => openModule(module)),
         ],
       ],
     ),
