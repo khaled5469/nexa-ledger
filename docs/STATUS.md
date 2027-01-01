@@ -4,7 +4,7 @@ Offline-first Android Flutter and SQLite application for wholesale business. Use
 
 ## Implemented
 - Local single-company setup in MYR. Optional app passphrase lock with salted PBKDF2, startup lock and auto-lock after backgrounding for 30 seconds. This is UI access control, not encryption; exported backups remain sensitive.
-- Product/SKU, customer and supplier records.
+- Company name, product/SKU/selling price, customer and supplier master editing with validation, stale/duplicate guards and stable IDs. Existing stock value and posted financial quantities/prices remain unchanged; historical invoice labels reflect current master records.
 - Cash/credit sales and purchases, stock-on-hand and moving-average stock value. Physical count adjustments have an audited before/after quantity and valuation, confirmed gain/loss journal and mandatory reason.
 - Double-entry journals, customer/supplier statements and settlements.
 - Customer/supplier receipt and payment corrections restore outstanding amounts without changing stock or revenue; original records and reason-linked opposite journals remain. Cash movement corrections retain both original and linked opposite entries with mandatory reason; duplicate corrections are rejected.

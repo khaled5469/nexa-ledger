@@ -8,6 +8,7 @@ import 'dashboard.dart';
 import 'backup.dart';
 import 'cash_operations.dart';
 import 'opening_balance.dart';
+import 'master_data.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 
@@ -76,10 +77,18 @@ class _CompanyHomeState extends State<CompanyHome> {
     if (name.isEmpty || saving) return;
     setState(() { saving = true; error = null; });
     try {
-      await widget.db.insert('company', {'id': 1, 'name': name}, conflictAlgorithm: ConflictAlgorithm.replace);
+      await MasterData(widget.db).createCompany(name);
       if (mounted) setState(() { company = name; dashboard=loadDashboard(widget.db); });
-    } catch (e) { if (mounted) setState(() { error = 'Could not save company.'; }); }
+    } on ArgumentError catch(e) { if(mounted)setState((){error=e.message.toString();}); } catch (e) { if (mounted) setState(() { error = 'Could not save company. Reload if one already exists.'; }); }
     finally { if (mounted) setState(() { saving = false; }); }
+  }
+  Future<void> editCompany() async {
+    final expected=company;
+    if(expected==null||saving)return;
+    final changed=await showMasterEditor(context,title:'Edit company',initialName:expected,
+      note:'The company name shown on future invoice previews will change. Posted transactions and balances are retained.',
+      save:(name,_,__)=>MasterData(widget.db).renameCompany(expected,name));
+    if(mounted){await load();if(changed==true&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Company details saved.')));}
   }
   void refreshDashboard(){if(mounted&&company!=null){final next=loadDashboard(widget.db);setState((){dashboard=next;});}}
   Future<void> openPage(Widget page) async {
@@ -109,7 +118,7 @@ class _CompanyHomeState extends State<CompanyHome> {
           FilledButton(onPressed: saving ? null : save, child: const Text('Save company')),
           OutlinedButton(onPressed:saving?null:openBackup,child:const Text('Restore an existing backup')),
         ] else ...[
-          Text(company!, style: Theme.of(context).textTheme.headlineMedium),
+          Row(children:[Expanded(child:Text(company!, style: Theme.of(context).textTheme.headlineMedium)),IconButton(key:const Key('edit-company'),tooltip:'Edit company',onPressed:editCompany,icon:const Icon(Icons.edit_outlined))]),
           const Text('Malaysia · MYR'),
           const SizedBox(height: 16),
           const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Development preview — use sample data only.'))),

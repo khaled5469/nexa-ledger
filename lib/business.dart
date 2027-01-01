@@ -4,6 +4,7 @@ import 'ledger.dart';
 import 'statement.dart';
 import 'invoice.dart';
 import 'stock_count.dart';
+import 'master_data.dart';
 
 /// Local text filtering never mutates, renumbers or reorders posted records.
 List<Map<String,Object?>> searchBusinessRows(List<Map<String,Object?>> rows,String query,{required bool inventory,required bool trade,bool outOfStock=false}) {
@@ -57,12 +58,11 @@ class _BusinessPageState extends State<BusinessPage> {
         if(mounted)setState((){cart.clear();});
         message('Posted document #$id');
       }else{
-        if(name.text.trim().isEmpty)throw ArgumentError('Name required');
+        final master=MasterData(widget.db);
         if(inventory){
-          if(code.text.trim().isEmpty)throw ArgumentError('SKU required');
-          await widget.db.insert('products',{'name':name.text.trim(),'sku':code.text.trim(),'price':parseMoney(price.text)});
+          await master.addProduct(name.text,code.text,price.text);
         }else{
-          await widget.db.insert('parties',{'kind':kind,'name':name.text.trim(),'phone':code.text.trim()});
+          await master.addParty(kind,name.text,code.text);
         }
         name.clear();code.clear();price.clear();
         message('Saved');
@@ -71,6 +71,20 @@ class _BusinessPageState extends State<BusinessPage> {
     }catch(e){message(e.toString());}
     finally{if(mounted)setState(()=>busy=false);}
   }
+  Future<void> editMaster(Map<String,Object?> row) async {
+    if(busy)return;
+    setState(()=>busy=true);
+    try {
+      final master=MasterData(widget.db);
+      final changed=await showMasterEditor(context,title:inventory?'Edit product':'Edit ${kind}',initialName:row['name'] as String,
+        initialCode:row[inventory?'sku':'phone'] as String,initialPrice:inventory?row['price'] as int:null,
+        note:inventory?'Only master details change. Existing stock, costs, quantities and posted prices stay unchanged. Historical document previews use current names and SKU.':'Only contact details change. Existing statements and transactions stay linked; document previews use current names.',
+        save:(name,code,price)=>inventory?master.editProduct(row,name,code,price):master.editParty(row,name,code));
+      await load();
+      if(changed==true)message('Details saved.');
+    }finally{if(mounted)setState(()=>busy=false);}
+  }
+  Widget masterEditButton(Map<String,Object?> row)=>IconButton(key:ValueKey("edit-master-${row['id']}"),tooltip:inventory?'Edit product details':'Edit contact details',icon:const Icon(Icons.edit_outlined),onPressed:busy?null:()=>editMaster(row));
   Future<void> reverseTrade(Map<String,Object?> row) async {
     if(busy||row['kind']!=(sale?'sale':'purchase')||row['reversed_by']!=null)return;
     final id=row['id'] as int,amount=row['total'] as int;
@@ -131,7 +145,7 @@ class _BusinessPageState extends State<BusinessPage> {
     if(trade)...[
       DropdownButtonFormField<int>(value:party,isExpanded:true,decoration:InputDecoration(labelText:sale?'Customer (optional for cash)':'Supplier (optional for cash)'),items:[const DropdownMenuItem<int>(value:null,child:Text('None')),for(final p in parties)DropdownMenuItem<int>(value:p['id'] as int,child:Text(p['name'].toString()))],onChanged:busy?null:(v)=>setState(()=>party=v)),
       SwitchListTile(title:const Text('Credit transaction'),value:credit,onChanged:busy?null:(v)=>setState(()=>credit=v)),
-      DropdownButtonFormField<int>(value:product,isExpanded:true,decoration:const InputDecoration(labelText:'Product'),items:[for(final p in products)DropdownMenuItem<int>(value:p['id'] as int,child:Text("${p['name']} · stock ${p['qty']}"))],onChanged:busy?null:(v){setState(()=>product=v);if(v!=null&&sale){price.text=((products.firstWhere((p)=>p['id']==v)['price'] as int)/100).toStringAsFixed(2);}}),
+      DropdownButtonFormField<int>(value:product,isExpanded:true,decoration:const InputDecoration(labelText:'Product'),items:[for(final p in products)DropdownMenuItem<int>(value:p['id'] as int,child:Text("${p['name']} · stock ${p['qty']}"))],onChanged:busy?null:(v){setState(()=>product=v);if(v!=null&&sale){price.text=priceInput(products.firstWhere((p)=>p['id']==v)['price'] as int);}}),
       field(qty,'Quantity (whole units)',numeric:true),field(price,'Unit price (RM)',numeric:true),
       OutlinedButton(onPressed:busy?null:addLine,child:const Text('Add line')),
       for(var i=0;i<cart.length;i++)ListTile(title:Text(productName(cart[i].productId)),subtitle:Text('${cart[i].qty} × ${money(cart[i].price)}'),trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:busy?null:()=>setState(()=>cart.removeAt(i)))),
@@ -142,6 +156,7 @@ class _BusinessPageState extends State<BusinessPage> {
       field(name,inventory?'Product name':'Name'),field(code,inventory?'SKU':'Phone'),
       if(inventory)field(price,'Selling price (RM)',numeric:true),
       FilledButton(onPressed:busy?null:save,child:const Text('Add record')),const Divider(),
+      Text(inventory?'Tap product for stock count; pencil edits master details.':'Tap contact for statement; pencil edits contact details.'),
     ]else ...[
       const Text('Chart of accounts'),
       for(final a in accounts.entries)ListTile(title:Text('${a.key} · ${a.value}')),
@@ -155,8 +170,8 @@ class _BusinessPageState extends State<BusinessPage> {
     for(final r in visibleRows)
       if(accounting)ListTile(title:Text(accounts[r['account']]??r['account'].toString()),subtitle:Text('Debit ${money(r['debit'] as int)} · Credit ${money(r['credit'] as int)}'))
       else if(trade)postedTrade(r)
-      else if(inventory)ListTile(title:Text(r['name'].toString()),subtitle:Text("${r['sku']} · Stock ${r['qty']} · ${money(r['price'] as int)}\nStock value ${money(r['stock_value'] as int)}"),trailing:const Icon(Icons.chevron_right),onTap:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:r['id'] as int)));if(mounted)await load();})
-      else ListTile(title:Text(r['name'].toString()),subtitle:Text(r['phone'].toString()),trailing:const Icon(Icons.chevron_right),onTap:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StatementPage(ledger:Ledger(widget.db),partyId:r['id'] as int,name:r['name'].toString(),customer:kind=='customer')))),
+      else if(inventory)ListTile(title:Text(r['name'].toString()),subtitle:Text("${r['sku']} · Stock ${r['qty']} · ${money(r['price'] as int)}\nStock value ${money(r['stock_value'] as int)}"),trailing:masterEditButton(r),onTap:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:r['id'] as int)));if(mounted)await load();})
+      else ListTile(title:Text(r['name'].toString()),subtitle:Text(r['phone'].toString()),trailing:masterEditButton(r),onTap:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StatementPage(ledger:Ledger(widget.db),partyId:r['id'] as int,name:r['name'].toString(),customer:kind=='customer')))),
   ]));
   }
 }
