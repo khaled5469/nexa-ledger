@@ -7,15 +7,15 @@ Offline-first Android Flutter and SQLite application for wholesale business. Use
 - Product/SKU, customer and supplier records.
 - Cash/credit sales and purchases, stock-on-hand and moving-average stock value. Physical count adjustments have an audited before/after quantity and valuation, confirmed gain/loss journal and mandatory reason.
 - Double-entry journals, customer/supplier statements and settlements.
-- Cash movement corrections retain both original and linked opposite entries with mandatory reason; duplicate corrections are rejected.
+- Customer/supplier receipt and payment corrections restore outstanding amounts without changing stock or revenue; original records and reason-linked opposite journals remain. Cash movement corrections retain both original and linked opposite entries with mandatory reason; duplicate corrections are rejected.
 - One-time initial cash, receivables/payables and exact inventory value against opening equity; no synthetic sales or purchases.
 - Owner contributions, owner withdrawals and operating expenses; reports distinguish drawings from expenses.
 - All-time, this-month, this-year and custom-date reports; period profit and loss/cash changes remain distinct from cumulative trial balance and balance sheet. Exact integer sen, local date boundaries.
-- PDF sales invoice sharing (not statutory e-Invoices), consistent local SQLite snapshot export and verified v2/v3/v4/v5/v6 restore, with private pre-restore backup and atomic replacement.
-- Additive schema v6 migration preserves v2/v3/v4/v5 data; SQLite integration tests cover posting, rollback, settlement bounds and migration.
+- PDF sales invoice sharing (not statutory e-Invoices), consistent local SQLite snapshot export and verified v2/v3/v4/v5/v6/v7 restore, with private pre-restore backup and atomic replacement.
+- Additive schema v7 migration preserves v2/v3/v4/v5/v6 data; SQLite integration tests cover posting, rollback, settlement bounds and migration.
 
 ## Remaining work
-- Device validation of backup migration and restore and app-lock lifecycle; database encryption/security, safe trade and settlement correction/reversal workflow, broader historical import and period closing.
+- Device validation of backup migration and restore and app-lock lifecycle; database encryption/security, safe trade correction/reversal workflow, broader historical import and period closing.
 - Purchasing workflow refinements and real device testing.
 - Malaysian tax and e-invoicing compliance requires independent validation before business use. No production security or statutory reporting claims.
 

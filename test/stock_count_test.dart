@@ -21,6 +21,7 @@ void main() {
                 await migrateCashReversals(db);
                 if (version >= 5) await migrateStockCounts(db);
                 if (version >= 6) await migrateOpeningBalances(db);
+                if (version >= 7) await migrateSettlementReversals(db);
               }));
   test('count loss and gain use valued balanced journal without cash movement',
       () async {
@@ -133,7 +134,7 @@ void main() {
           reason: 'All missing');
       final snapshot =
           await RestoreSnapshot.read(path, factory: databaseFactoryFfi);
-      final live = await make('${dir.path}/live.db', 6);
+      final live = await make('${dir.path}/live.db', 7);
       try {
         await snapshot.replace(live);
         expect((await live.query('products')).single['qty'], 0);

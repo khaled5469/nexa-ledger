@@ -42,6 +42,12 @@ Future<void> migrateStockCounts(DatabaseExecutor db) async {
 Future<void> migrateOpeningBalances(DatabaseExecutor db) async {
   await db.execute('CREATE TABLE opening_stock(id INTEGER PRIMARY KEY REFERENCES documents(id), product_id INTEGER NOT NULL UNIQUE REFERENCES products(id), qty INTEGER NOT NULL CHECK(qty>0), value INTEGER NOT NULL CHECK(value>=0))');
 }
+// v7: audited correction of a receipt or supplier payment, without
+// modifying the original document or touching stock, sales or expenses.
+Future<void> migrateSettlementReversals(DatabaseExecutor db) async {
+  await db.execute('CREATE TABLE settlement_reversals(id INTEGER PRIMARY KEY REFERENCES documents(id), original_id INTEGER NOT NULL UNIQUE REFERENCES documents(id), CHECK(id>original_id))');
+}
+const settlementReversalKinds=['receipt_reversal','payment_reversal'];
 enum OpeningKind { cash, receivable, payable, inventory }
 String openingDocumentKind(OpeningKind kind)=>'opening_${kind.name}';
 const openingDocumentKinds=['opening_cash','opening_receivable','opening_payable','opening_inventory'];
@@ -70,7 +76,7 @@ class OpeningPlan {
   BigInt total(OpeningKind kind)=>entries.where((e)=>e.kind==kind).fold(BigInt.zero,(s,e)=>s+BigInt.from(e.amount));
   BigInt get equity=>total(OpeningKind.cash)+total(OpeningKind.receivable)+total(OpeningKind.inventory)-total(OpeningKind.payable);
 }
-bool partyChargeKind(Object? kind,bool customer)=>customer?(kind=='sale'||kind=='opening_receivable'):(kind=='purchase'||kind=='opening_payable');
+bool partyChargeKind(Object? kind,bool customer)=>customer?(kind=='sale'||kind=='opening_receivable'||kind=='receipt_reversal'):(kind=='purchase'||kind=='opening_payable'||kind=='payment_reversal');
 BigInt partyBalanceChange(Map<String,Object?> r,bool customer){
   final n=BigInt.from(r['total'] as int);
   return partyChargeKind(r['kind'],customer)?n:r['kind']==(customer?'receipt':'payment')?-n:throw StateError('Unexpected statement entry');
@@ -241,7 +247,38 @@ class Ledger {
     WHERE d.kind IN ('capital','drawing','expense','cash_reversal')
     ORDER BY d.id DESC
   """);
-  Future<List<Map<String,Object?>>> statement(int partyId) => db.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId],orderBy:'id');
+  Future<List<Map<String,Object?>>> statement(int partyId) => db.rawQuery("""
+    SELECT d.*, correction.original_id AS reverses_id, corrected.id AS reversed_by
+    FROM documents d
+    LEFT JOIN settlement_reversals correction ON correction.id=d.id
+    LEFT JOIN settlement_reversals corrected ON corrected.original_id=d.id
+    WHERE d.party_id=? AND d.credit=1 ORDER BY d.id
+  """,[partyId]);
+  Future<int> reverseSettlement({required int partyId,required int originalId,required int expectedAmount,required String reason}) async {
+    final note=reason.trim();
+    if(partyId<=0||originalId<=0||expectedAmount<=0||expectedAmount>999999999||note.isEmpty||note.length>250)throw ArgumentError('A verified amount and correction reason are required');
+    return db.transaction((tx)async{
+      final parties=await tx.query('parties',where:'id=?',whereArgs:[partyId]);
+      if(parties.length!=1||!['customer','supplier'].contains(parties.single['kind']))throw StateError('Trading party missing');
+      final customer=parties.single['kind']=='customer',kind=customer?'receipt':'payment';
+      final originals=await tx.query('documents',where:'id=? AND party_id=? AND kind=? AND credit=1',whereArgs:[originalId,partyId,kind]);
+      if(originals.length!=1||originals.single['total']!=expectedAmount)throw StateError('Original settlement changed or is invalid');
+      if((await tx.query('settlement_reversals',where:'original_id=?',whereArgs:[originalId])).isNotEmpty)throw StateError('Settlement already reversed');
+      final journal=await tx.query('journal',where:'document_id=?',whereArgs:[originalId]);
+      final debit=customer?'1000':'2000',credit=customer?'1100':'1000';
+      if(journal.length!=2||
+        !journal.any((r)=>r['account']==debit&&r['debit']==expectedAmount&&r['credit']==0)||
+        !journal.any((r)=>r['account']==credit&&r['debit']==0&&r['credit']==expectedAmount))throw StateError('Original journal does not reconcile');
+      final rows=await tx.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId],orderBy:'id');
+      var outstanding=BigInt.zero;
+      for(final r in rows){outstanding+=partyBalanceChange(r,customer);if(outstanding<BigInt.zero)throw StateError('Party balance does not reconcile');}
+      final id=await tx.insert('documents',{'kind':customer?'receipt_reversal':'payment_reversal','party_id':partyId,'created':DateTime.now().toUtc().toIso8601String(),'total':expectedAmount,'credit':1,'memo':note});
+      await tx.insert('settlement_reversals',{'id':id,'original_id':originalId});
+      await tx.insert('journal',{'document_id':id,'account':credit,'debit':expectedAmount,'credit':0});
+      await tx.insert('journal',{'document_id':id,'account':debit,'debit':0,'credit':expectedAmount});
+      return id;
+    });
+  }
   Future<int> settle({required int partyId,required int amount}) async {
     if(amount<=0 || amount>999999999) throw ArgumentError('Invalid payment');
     return db.transaction((tx) async {

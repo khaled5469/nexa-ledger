@@ -33,6 +33,7 @@ void main() {
     await tester.tap(find.text('Review & post'));await tester.pumpAndSettle();expect(find.text('Post cash movement?'),findsOneWidget);
     await tester.tap(find.text('Cancel'));await tester.pumpAndSettle();expect(ledger.rows,isEmpty);
     await tester.tap(find.text('Review & post'));await tester.pumpAndSettle();await tester.tap(find.text('Post'));await tester.pumpAndSettle();
+    expect(find.text('Posted #1'),findsOneWidget);expect(find.text('Cash movement could not be posted.'),findsNothing);
     expect(ledger.rows.single['total'],2450);expect(ledger.rows.single['memo'],'Sample expense');expect(ledger.rows.single['kind'],'expense');
     final original=find.text('Operating expense').last;
     await tester.ensureVisible(original);await tester.tap(original);await tester.pumpAndSettle();
@@ -43,6 +44,7 @@ void main() {
     await tester.tap(find.text('Post reversal'));await tester.pumpAndSettle();
     expect(ledger.rows.length,2);expect(ledger.rows.first['reverses_id'],1);
     expect(ledger.rows.first['memo'],'Correct mistaken amount');
+    expect(find.text('Could not reverse movement. No records changed.'),findsNothing);
 
   });
 }

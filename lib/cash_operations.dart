@@ -46,7 +46,7 @@ class _CashOperationsPageState extends State<CashOperationsPage> {
       final id = await widget.ledger.recordCash(operation: selected, amount: value, memo: note);
       if (!mounted) return;
       amount.clear(); memo.clear();
-      setState(() => records = widget.ledger.cashOperations());
+      final next=widget.ledger.cashOperations(); setState(() {records=next;});
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Posted #$id')));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Cash movement could not be posted.')));
@@ -68,7 +68,7 @@ class _CashOperationsPageState extends State<CashOperationsPage> {
       ));
       if(note==null||!mounted)return;
       final id=await widget.ledger.reverseCash(originalId:row['id'] as int,reason:note);
-      if(mounted){setState(()=>records=widget.ledger.cashOperations());ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Reversal #$id posted')));}
+      if(mounted){final next=widget.ledger.cashOperations();setState((){records=next;});ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('Reversal #$id posted')));}
     }catch(_){if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not reverse movement. No records changed.')));}
     finally{if(mounted)setState(()=>busy=false);}
   }

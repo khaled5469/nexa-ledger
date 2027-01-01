@@ -14,13 +14,14 @@ import 'package:path/path.dart' as p;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
-    version: 6, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); }, onCreate: (db, version) async {
+    version: 7, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); if(old < 7) await migrateSettlementReversals(db); }, onCreate: (db, version) async {
       await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
       await migrateLedger(db);
       await migrateCashOperations(db);
       await migrateCashReversals(db);
       await migrateStockCounts(db);
       await migrateOpeningBalances(db);
+      await migrateSettlementReversals(db);
     });
   runApp(NexaLedger(db: db));
 }
@@ -79,7 +80,7 @@ class _CompanyHomeState extends State<CompanyHome> {
     } catch (e) { if (mounted) setState(() { error = 'Could not save company.'; }); }
     finally { if (mounted) setState(() { saving = false; }); }
   }
-  void refreshDashboard(){if(mounted&&company!=null)setState(()=>dashboard=loadDashboard(widget.db));}
+  void refreshDashboard(){if(mounted&&company!=null){final next=loadDashboard(widget.db);setState((){dashboard=next;});}}
   Future<void> openPage(Widget page) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>page));
     refreshDashboard();

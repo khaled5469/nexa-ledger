@@ -24,8 +24,9 @@ class RestoreSnapshot {
     'cash_reversals':['id','original_id'],
     'stock_counts':['id','product_id','before_qty','after_qty','before_value','after_value','added_unit_cost'],
     'opening_stock':['id','product_id','qty','value'],
+    'settlement_reversals':['id','original_id'],
   };
-  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000};
+  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000};
 
   static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
     final size=await File(path).length();
@@ -33,16 +34,16 @@ class RestoreSnapshot {
     final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
     try {
       final version=await db.getVersion();
-      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6 database backups are supported.');
+      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6/v7 database backups are supported.');
       final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
       final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
-      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')).toSet();
+      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')).toSet();
       if(tableNames.length!=expectedTables.length||!tableNames.containsAll(expectedTables)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
       final integrity=await db.rawQuery('PRAGMA integrity_check');
       if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
       final data=<String,List<Map<String,Object?>>>{};
       for(final entry in columns.entries){
-        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)){data[entry.key]=[];continue;}
+        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)){data[entry.key]=[];continue;}
         final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
         final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
         if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
@@ -76,14 +77,24 @@ class RestoreSnapshot {
     final totals=<Object?,BigInt>{},costs=<Object?,BigInt>{};
     for(final r in docs.values){
       final kind=r['kind'],party=partiesById[r['party_id']];
-      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal','stock_count',...openingDocumentKinds].contains(kind)||(kind!='stock_count'&&kind!='opening_inventory'&&!positive(r['total']))||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
+      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal','stock_count',...openingDocumentKinds,...settlementReversalKinds].contains(kind)||(kind!='stock_count'&&kind!='opening_inventory'&&!positive(r['total']))||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
+      if((kind=='receipt'||kind=='payment'||settlementReversalKinds.contains(kind))&&(r['total'] as int)>999999999)fail();
       if(r['party_id']!=null&&party==null)fail();
-      if(kind=='sale'||kind=='receipt'||kind=='opening_receivable'){if(party!=null&&party['kind']!='customer')fail();}
-      if(kind=='purchase'||kind=='payment'||kind=='opening_payable'){if(party!=null&&party['kind']!='supplier')fail();}
+      if(kind=='sale'||kind=='receipt'||kind=='opening_receivable'||kind=='receipt_reversal'){if(party!=null&&party['kind']!='customer')fail();}
+      if(kind=='purchase'||kind=='payment'||kind=='opening_payable'||kind=='payment_reversal'){if(party!=null&&party['kind']!='supplier')fail();}
       if(r['credit']==1&&party==null)fail();
-      if((kind=='receipt'||kind=='payment'||kind=='opening_receivable'||kind=='opening_payable')&&(r['credit']!=1||party==null))fail();
+      if((kind=='receipt'||kind=='payment'||kind=='opening_receivable'||kind=='opening_payable'||settlementReversalKinds.contains(kind))&&(r['credit']!=1||party==null))fail();
       if(['capital','drawing','expense','cash_reversal','stock_count','opening_cash','opening_inventory'].contains(kind)&&(r['credit']!=0||party!=null))fail();
     }
+    final settlementById=<Object?>{},settledCorrections=<Object?>{};
+    for(final link in tables['settlement_reversals']!){
+      final reversal=docs[link['id']],original=docs[link['original_id']];
+      if(version<7||reversal==null||original==null||!positive(link['original_id'])||(link['id'] as int)<=(link['original_id'] as int)||
+         !settlementReversalKinds.contains(reversal['kind'])||original['kind']!=(reversal['kind']=='receipt_reversal'?'receipt':'payment')||
+         original['credit']!=1||reversal['credit']!=1||original['party_id']!=reversal['party_id']||reversal['total']!=original['total']||
+         !text(reversal['memo'])||!settledCorrections.add(link['original_id'])||!settlementById.add(link['id']))fail();
+    }
+    for(final r in docs.values){if(settlementReversalKinds.contains(r['kind'])&&!settlementById.contains(r['id']))fail();}
     final openingStock=<Object?,Map<String,Object?>>{};
     for(final row in tables['opening_stock']!){
       final doc=docs[row['id']];
@@ -183,9 +194,14 @@ class RestoreSnapshot {
         (valueByProduct[product['id']]??BigInt.zero)!=BigInt.from(product['stock_value'] as int))fail();
     }
     // Each document must have precisely the same net accounts as the posting rules.
-    final journals=<Object?,Map<String,BigInt>>{};
+    final journals=<Object?,Map<String,BigInt>>{},settlementJournalRows=<Object?,int>{};
     for(final r in tables['journal']!){
       if(!docs.containsKey(r['document_id'])||!natural(r['debit'])||!natural(r['credit'])||(r['debit']!=0&&r['credit']!=0)||(r['debit']==0&&r['credit']==0)||!text(r['account'],max:10))fail();
+      final doc=docs[r['document_id']]!,kind=doc['kind'];
+      if(kind=='receipt'||kind=='payment'||settlementReversalKinds.contains(kind)){
+        if((r['debit']==0?r['credit']:r['debit'])!=doc['total'])fail();
+        settlementJournalRows[r['document_id']]=(settlementJournalRows[r['document_id']]??0)+1;
+      }
       final m=journals.putIfAbsent(r['document_id'],()=>{}),code=r['account'] as String;
       m[code]=(m[code]??BigInt.zero)+BigInt.from(r['debit'] as int)-BigInt.from(r['credit'] as int);
     }
@@ -201,6 +217,8 @@ class RestoreSnapshot {
         case 'purchase': e('1200',n);e(r['credit']==1?'2000':'1000',-n);break;
         case 'receipt': e('1000',n);e('1100',-n);break;
         case 'payment': e('2000',n);e('1000',-n);break;
+        case 'receipt_reversal': e('1100',n);e('1000',-n);break;
+        case 'payment_reversal': e('1000',n);e('2000',-n);break;
         case 'capital': case 'opening_cash': e('1000',n);e('3000',-n);break;
         case 'opening_receivable': e('1100',n);e('3000',-n);break;
         case 'opening_payable': e('3000',n);e('2000',-n);break;
@@ -220,6 +238,7 @@ class RestoreSnapshot {
           }
           break;
       }
+      if((r['kind']=='receipt'||r['kind']=='payment'||settlementReversalKinds.contains(r['kind']))&&settlementJournalRows[key]!=2)fail();
       final actual=journals[key]??<String,BigInt>{};if(actual.length!=expected.length||expected.entries.any((x)=>actual[x.key]!=x.value))fail();
       inventory+=actual['1200']??BigInt.zero;
     }

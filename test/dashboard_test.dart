@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nexaledger/business.dart';
 import 'package:nexaledger/dashboard.dart';
 import 'package:nexaledger/ledger.dart';
+import 'package:nexaledger/main.dart';
 import 'package:nexaledger/report_data.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -37,14 +38,66 @@ class SearchDatabase implements Database {
     String? orderBy,
     int? limit,
     int? offset,
-  }) async => table == 'products' ? records : [];
+  }) async =>
+      table == 'products' ? records : [];
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class HomeTransaction implements Transaction {
+  @override
+  Future<List<Map<String, Object?>>> rawQuery(String sql,
+          [List<Object?>? arguments]) async =>
+      sql.contains('COUNT(*)')
+          ? [
+              {'products': 2, 'empty': 1}
+            ]
+          : [];
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class HomeDatabase extends SearchDatabase {
+  int refreshes = 0;
+  @override
+  Future<T> transaction<T>(Future<T> Function(Transaction txn) action,
+      {bool? exclusive}) {
+    refreshes++;
+    return action(HomeTransaction());
+  }
+
+  @override
+  Future<List<Map<String, Object?>>> query(String table,
+          {bool? distinct,
+          List<String>? columns,
+          String? where,
+          List<Object?>? whereArgs,
+          String? groupBy,
+          String? having,
+          String? orderBy,
+          int? limit,
+          int? offset}) async =>
+      table == 'company'
+          ? [
+              {'id': 1, 'name': 'Sample company'}
+            ]
+          : super.query(table,
+              distinct: distinct,
+              columns: columns,
+              where: where,
+              whereArgs: whereArgs,
+              groupBy: groupBy,
+              having: having,
+              orderBy: orderBy,
+              limit: limit,
+              offset: offset);
+}
+
 void main() {
   sqfliteFfiInit();
-  test('dashboard uses exact posted values, separates month result and stock count', () async {
+  test(
+      'dashboard uses exact posted values, separates month result and stock count',
+      () async {
     final db = await databaseFactoryFfi.openDatabase(
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(
@@ -116,7 +169,9 @@ void main() {
       await db.close();
     }
   });
-  test('record search matches multi-token case-insensitive names, literal SKU and phone and preserves order', () {
+  test(
+      'record search matches multi-token case-insensitive names, literal SKU and phone and preserves order',
+      () {
     final items = <Map<String, Object?>>[
       {'id': 1, 'name': 'Blue Widget', 'sku': 'B_1', 'qty': 0},
       {'id': 2, 'name': 'Red Widget', 'sku': 'B%2', 'qty': 5},
@@ -270,4 +325,33 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+  testWidgets(
+      'company home refresh and module return reload without setState errors',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 680);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final db = HomeDatabase();
+    await tester.pumpWidget(MaterialApp(home: CompanyHome(db: db)));
+    await tester.pumpAndSettle();
+    expect(db.refreshes, 1);
+    final refresh = find.byTooltip('Refresh overview');
+    await tester.ensureVisible(refresh);
+    await tester.pumpAndSettle();
+    await tester.tap(refresh);
+    await tester.pumpAndSettle();
+    expect(db.refreshes, 2);
+    final inventory = find.widgetWithText(ActionChip, 'Inventory');
+    await tester.scrollUntilVisible(inventory, -150,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pumpAndSettle();
+    await tester.tap(inventory);
+    await tester.pumpAndSettle();
+    expect(find.byType(BusinessPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(db.refreshes, 3);
+    expect(tester.takeException(), isNull);
+  });
 }
