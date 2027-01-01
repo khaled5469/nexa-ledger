@@ -18,6 +18,7 @@ class RestoreSnapshot {
     'company':['id','name'],
     'parties':['id','kind','name','phone'],
     'products':['id','sku','name','price','qty','stock_value'],
+    'product_details':['id','category','brand','barcode','unit','description','reorder_level'],
     'documents':['id','kind','party_id','created','total','credit','memo'],
     'document_lines':['id','document_id','product_id','qty','unit_price','cost'],
     'journal':['id','document_id','account','debit','credit'],
@@ -27,7 +28,7 @@ class RestoreSnapshot {
     'settlement_reversals':['id','original_id'],
     'trade_reversals':['id','original_id'],
   };
-  static const limits = {'company':1,'parties':20000,'products':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000};
+  static const limits = {'company':1,'parties':20000,'products':20000,'product_details':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000};
 
   static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
     final size=await File(path).length();
@@ -35,16 +36,16 @@ class RestoreSnapshot {
     final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
     try {
       final version=await db.getVersion();
-      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6/v7/v8 database backups are supported.');
+      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9)throw const FormatException('Only NexaLedger v2/v3/v4/v5/v6/v7/v8/v9 database backups are supported.');
       final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
       final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
-      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')).toSet();
+      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')&&(version>=9||name!='product_details')).toSet();
       if(tableNames.length!=expectedTables.length||!tableNames.containsAll(expectedTables)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
       final integrity=await db.rawQuery('PRAGMA integrity_check');
       if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
       final data=<String,List<Map<String,Object?>>>{};
       for(final entry in columns.entries){
-        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)){data[entry.key]=[];continue;}
+        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)||(entry.key=='product_details'&&version<9)){data[entry.key]=[];continue;}
         final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
         final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
         if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
@@ -73,6 +74,11 @@ class RestoreSnapshot {
     for(final r in productsById.values){
       if(!text(r['sku'],max:500)||!skus.add(r['sku'])||!text(r['name'],max:500)||!natural(r['price'])||!natural(r['qty'])||!natural(r['stock_value'])||(r['qty']==0&&r['stock_value']!=0))fail();
       stockValue+=BigInt.from(r['stock_value'] as int);
+    }
+    final barcodes=<Object?>{};
+    bool detailText(Object? v,int limit,{bool blank=true})=>v is String&&v.length<=limit&&v==v.trim()&&(blank||v.isNotEmpty)&&!RegExp(r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]').hasMatch(v);
+    for(final r in tables['product_details']!){
+      if(!productsById.containsKey(r['id'])||!detailText(r['category'],120)||!detailText(r['brand'],120)||!detailText(r['barcode'],120)||!detailText(r['unit'],60,blank:false)||!detailText(r['description'],500)||!(r['reorder_level'] is int)||!natural(r['reorder_level'])||(r['reorder_level'] as int)>100000000||(r['barcode']!=''&&!barcodes.add(r['barcode'])))fail();
     }
     final docs={for(final r in tables['documents']!)r['id']:r};
     final totals=<Object?,BigInt>{},costs=<Object?,BigInt>{};
@@ -286,8 +292,11 @@ class RestoreSnapshot {
   Future<void> replace(Database db) async {
     validate();
     await db.transaction((tx) async {
-      for(final table in columns.keys.toList().reversed) {await tx.delete(table);}
-      for(final table in columns.keys){
+      final version=(await tx.rawQuery('PRAGMA user_version')).single.values.single as int;
+      if(version<9&&tables['product_details']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring detailed product data.');
+      final active=columns.keys.where((t)=>version>=9||t!='product_details').toList();
+      for(final table in active.reversed) {await tx.delete(table);}
+      for(final table in active){
         for(final row in tables[table]!) {await tx.insert(table,row);}
       }
       if((await tx.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Restored records failed reference checks.');

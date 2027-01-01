@@ -7,7 +7,7 @@ import 'package:nexaledger/restore.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<Database> makeTradeDb(String path,
-        {int version = 8, DatabaseFactory? factory}) =>
+        {int version = 9, DatabaseFactory? factory}) =>
     (factory ?? databaseFactoryFfi).openDatabase(
       path,
       options: OpenDatabaseOptions(
@@ -25,9 +25,11 @@ Future<Database> makeTradeDb(String path,
           await migrateOpeningBalances(db);
           await migrateSettlementReversals(db);
           if (version >= 8) await migrateTradeReversals(db);
+          if (version >= 9) await migrateProductDetails(db);
         },
         onUpgrade: (db, old, next) async {
           if (old < 8 && next >= 8) await migrateTradeReversals(db);
+          if (old < 9 && next >= 9) await migrateProductDetails(db);
         },
       ),
     );
@@ -279,7 +281,7 @@ void main() {
     },
   );
   test(
-      'v7 migration, v8 backup restore, and tampered link/journal/replayed latest-touch rejection',
+      'v7 migration, v9 backup restore, and tampered link/journal/replayed latest-touch rejection',
       () async {
     final dir = await Directory.systemTemp.createTemp('trade-reversal-');
     final path = '${dir.path}/old.db';

@@ -53,6 +53,11 @@ Future<void> migrateTradeReversals(DatabaseExecutor db) async {
   await db.execute('CREATE INDEX IF NOT EXISTS lines_product_doc ON document_lines(product_id,document_id)');
   await db.execute('CREATE INDEX IF NOT EXISTS counts_product_doc ON stock_counts(product_id,id)');
 }
+// v9: optional catalogue attributes, independent of quantities, costs or postings.
+Future<void> migrateProductDetails(DatabaseExecutor db) async {
+  await db.execute("CREATE TABLE product_details(id INTEGER PRIMARY KEY REFERENCES products(id), category TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL DEFAULT '', barcode TEXT NOT NULL DEFAULT '', unit TEXT NOT NULL DEFAULT 'unit', description TEXT NOT NULL DEFAULT '', reorder_level INTEGER NOT NULL DEFAULT 0 CHECK(reorder_level>=0 AND reorder_level<=100000000))");
+  await db.execute("CREATE UNIQUE INDEX product_details_barcode ON product_details(barcode) WHERE barcode<>''");
+}
 const tradeReversalKinds=['sale_reversal','purchase_reversal'];
 const settlementReversalKinds=['receipt_reversal','payment_reversal'];
 enum OpeningKind { cash, receivable, payable, inventory }

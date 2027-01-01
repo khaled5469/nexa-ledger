@@ -41,6 +41,8 @@ class SearchDatabase implements Database {
   }) async =>
       table == 'products' ? records : [];
   @override
+  Future<List<Map<String,Object?>>> rawQuery(String sql,[List<Object?>? args])async=>sql.contains("FROM products p LEFT JOIN product_details")?records:[];
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

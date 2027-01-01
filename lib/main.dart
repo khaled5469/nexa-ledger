@@ -15,7 +15,7 @@ import 'package:path/path.dart' as p;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
-    version: 8, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); if(old < 7) await migrateSettlementReversals(db); if(old < 8) await migrateTradeReversals(db); }, onCreate: (db, version) async {
+    version: 9, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); if(old < 7) await migrateSettlementReversals(db); if(old < 8) await migrateTradeReversals(db); if(old < 9) await migrateProductDetails(db); }, onCreate: (db, version) async {
       await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
       await migrateLedger(db);
       await migrateCashOperations(db);
@@ -24,10 +24,23 @@ Future<void> main() async {
       await migrateOpeningBalances(db);
       await migrateSettlementReversals(db);
       await migrateTradeReversals(db);
+      await migrateProductDetails(db);
     });
   runApp(NexaLedger(db: db));
 }
 
+ThemeData nexaTheme(Brightness brightness){
+  final scheme=ColorScheme.fromSeed(seedColor:const Color(0xff176b75),brightness:brightness);
+  const radius=BorderRadius.all(Radius.circular(14));
+  return ThemeData(useMaterial3:true,colorScheme:scheme,scaffoldBackgroundColor:scheme.surface,
+    appBarTheme:AppBarTheme(backgroundColor:scheme.surface,foregroundColor:scheme.onSurface,elevation:0,centerTitle:false),
+    cardTheme:CardThemeData(color:scheme.surfaceContainerLow,elevation:0,shape:RoundedRectangleBorder(borderRadius:radius,side:BorderSide(color:scheme.outlineVariant))),
+    inputDecorationTheme:InputDecorationTheme(filled:true,fillColor:scheme.surfaceContainerLowest,border:const OutlineInputBorder(borderRadius:radius),contentPadding:const EdgeInsets.symmetric(horizontal:14,vertical:15)),
+    filledButtonTheme:FilledButtonThemeData(style:FilledButton.styleFrom(minimumSize:const Size(0,48),shape:const RoundedRectangleBorder(borderRadius:radius))),
+    outlinedButtonTheme:OutlinedButtonThemeData(style:OutlinedButton.styleFrom(minimumSize:const Size(0,46),shape:const RoundedRectangleBorder(borderRadius:radius))),
+    dividerTheme:DividerThemeData(color:scheme.outlineVariant),
+  );
+}
 class NexaLedger extends StatefulWidget {
   const NexaLedger({super.key, required this.db});
   final Database db;
@@ -41,8 +54,8 @@ class _NexaLedgerState extends State<NexaLedger>{
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'NexaLedger', debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorSchemeSeed: const Color(0xff17465b), useMaterial3: true),
-    darkTheme: ThemeData(colorSchemeSeed: const Color(0xff17465b), brightness: Brightness.dark, useMaterial3: true),
+    theme: nexaTheme(Brightness.light),
+    darkTheme: nexaTheme(Brightness.dark),
     builder: (context, child)=>AppLock(store:lockStore,request:lockRequest,child:child!),
     home: CompanyHome(db: widget.db,onLock:()=>lockRequest.value++),
   );
@@ -128,11 +141,23 @@ class _CompanyHomeState extends State<CompanyHome> {
             ActionChip(avatar:const Icon(Icons.inventory_2_outlined,size:18),label:const Text('Inventory'),onPressed:()=>openModule('Inventory')),
           ]),
           if(dashboard!=null) DashboardOverview(snapshot:dashboard!,onRefresh:refreshDashboard,onInventory:()=>openModule('Inventory'),onReports:openReports),
-          ListTile(leading: const Icon(Icons.playlist_add_check),title:const Text('Opening balances'),subtitle:const Text('One-time setup before first posting'),onTap:()=>openPage(OpeningBalancePage(ledger:Ledger(widget.db)))),
-          ListTile(leading: const Icon(Icons.account_balance_wallet_outlined), title: const Text('Cash operations'), subtitle: const Text('Capital, expenses and owner drawings'), onTap: () => openPage(CashOperationsPage(ledger: Ledger(widget.db)))),
-          ListTile(leading: const Icon(Icons.backup_outlined), title: const Text('Backup & restore'), onTap: openBackup),
-          for (final module in ['Point of Sale','Sales','Purchases','Inventory','Customers','Suppliers','Accounting'])
-            ListTile(leading: const Icon(Icons.chevron_right), title: Text(module), onTap: () => openModule(module)),
+          const SizedBox(height:16),
+          Text('Manage business',style:Theme.of(context).textTheme.titleLarge),
+          Card(child:Column(children:[
+            ListTile(leading:const Icon(Icons.receipt_long_outlined),title:const Text('Sales'),subtitle:const Text('Review posted sales and invoices'),trailing:const Icon(Icons.chevron_right),onTap:()=>openModule('Sales')),
+            ListTile(leading:const Icon(Icons.shopping_bag_outlined),title:const Text('Purchases'),subtitle:const Text('Supplier purchases and records'),trailing:const Icon(Icons.chevron_right),onTap:()=>openModule('Purchases')),
+            ListTile(leading:const Icon(Icons.inventory_2_outlined),title:const Text('Inventory'),subtitle:const Text('Product catalogue and stock counts'),trailing:const Icon(Icons.chevron_right),onTap:()=>openModule('Inventory')),
+            ListTile(leading:const Icon(Icons.people_outline),title:const Text('Customers'),subtitle:const Text('Customer statements and receipts'),trailing:const Icon(Icons.chevron_right),onTap:()=>openModule('Customers')),
+            ListTile(leading:const Icon(Icons.local_shipping_outlined),title:const Text('Suppliers'),subtitle:const Text('Supplier statements and payments'),trailing:const Icon(Icons.chevron_right),onTap:()=>openModule('Suppliers')),
+          ])),
+          const SizedBox(height:16),
+          Text('Financial controls',style:Theme.of(context).textTheme.titleLarge),
+          Card(child:Column(children:[
+            ListTile(leading:const Icon(Icons.account_balance_wallet_outlined),title:const Text('Cash operations'),subtitle:const Text('Capital, expenses and drawings'),onTap:()=>openPage(CashOperationsPage(ledger:Ledger(widget.db)))),
+            ListTile(leading:const Icon(Icons.analytics_outlined),title:const Text('Accounting'),subtitle:const Text('Posted ledger balances'),onTap:()=>openModule('Accounting')),
+            ListTile(leading:const Icon(Icons.playlist_add_check),title:const Text('Opening balances'),subtitle:const Text('One-time setup before first posting'),onTap:()=>openPage(OpeningBalancePage(ledger:Ledger(widget.db)))),
+            ListTile(leading:const Icon(Icons.backup_outlined),title:const Text('Backup & restore'),onTap:openBackup),
+          ])),
         ],
       ],
     ),
