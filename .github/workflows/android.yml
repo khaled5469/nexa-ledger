@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['lib/**', 'test/**', 'pubspec.yaml', '.github/workflows/android.yml']
+    paths: ['lib/**', 'test/**', 'pubspec.yaml', 'pubspec.lock', '.github/workflows/android.yml']
 permissions:
   contents: read
 jobs:
@@ -19,6 +19,11 @@ jobs:
         with:
           channel: stable
       - run: flutter create --platforms=android --org com.nexaledger --project-name nexaledger --no-pub .
+      - name: Remove generated template test only
+        run: |
+          if ! git ls-files --error-unmatch test/widget_test.dart >/dev/null 2>&1; then
+            rm -f test/widget_test.dart
+          fi
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib
       - run: flutter test
