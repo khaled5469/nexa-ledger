@@ -72,5 +72,22 @@ class Ledger {
       return id;
     });
   }
+  Future<List<Map<String,Object?>>> statement(int partyId) => db.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId],orderBy:'id');
+  Future<int> settle({required int partyId,required int amount}) async {
+    if(amount<=0 || amount>999999999) throw ArgumentError('Invalid payment');
+    return db.transaction((tx) async {
+      final party=(await tx.query('parties',where:'id=?',whereArgs:[partyId])).single;
+      final customer=party['kind']=='customer';
+      final tradeKind=customer?'sale':'purchase';
+      final paymentKind=customer?'receipt':'payment';
+      final rows=await tx.query('documents',where:'party_id=? AND credit=1',whereArgs:[partyId]);
+      final outstanding=rows.fold<int>(0,(s,r)=>s+(r['kind']==tradeKind?(r['total'] as int):r['kind']==paymentKind?-(r['total'] as int):0));
+      if(amount>outstanding)throw StateError('Payment exceeds outstanding balance');
+      final id=await tx.insert('documents',{'kind':paymentKind,'party_id':partyId,'created':DateTime.now().toUtc().toIso8601String(),'total':amount,'credit':1});
+      await tx.insert('journal',{'document_id':id,'account':customer?'1000':'2000','debit':amount,'credit':0});
+      await tx.insert('journal',{'document_id':id,'account':customer?'1100':'1000','debit':0,'credit':amount});
+      return id;
+    });
+  }
   Future<List<Map<String,Object?>>> balances() => db.rawQuery('SELECT account, SUM(debit) AS debit, SUM(credit) AS credit FROM journal GROUP BY account ORDER BY account');
 }
