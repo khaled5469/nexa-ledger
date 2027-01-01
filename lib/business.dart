@@ -1,0 +1,97 @@
+import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
+import 'ledger.dart';
+
+class BusinessPage extends StatefulWidget {
+  const BusinessPage({super.key,required this.db,required this.module});
+  final Database db;
+  final String module;
+  @override
+  State<BusinessPage> createState()=>_BusinessPageState();
+}
+class _BusinessPageState extends State<BusinessPage> {
+  bool get sale=>widget.module!='Purchases';
+  bool get trade=>['Point of Sale','Sales','Purchases'].contains(widget.module);
+  bool get inventory=>widget.module=='Inventory';
+  bool get accounting=>widget.module=='Accounting';
+  String get kind=>widget.module=='Customers'?'customer':'supplier';
+  List<Map<String,Object?>> rows=[],products=[],parties=[];
+  final cart=<TradeLine>[];
+  bool credit=false,busy=false;
+  int? party,product;
+  final name=TextEditingController(),code=TextEditingController(),price=TextEditingController(),qty=TextEditingController(text:'1');
+  @override
+  void initState(){super.initState();load();}
+  @override
+  void dispose(){name.dispose();code.dispose();price.dispose();qty.dispose();super.dispose();}
+  Future<void> load() async {
+    try {
+      final data=accounting?await Ledger(widget.db).balances():inventory?await widget.db.query('products',orderBy:'name'):trade?await widget.db.query('documents',where:'kind=?',whereArgs:[sale?'sale':'purchase'],orderBy:'id DESC'):await widget.db.query('parties',where:'kind=?',whereArgs:[kind],orderBy:'name');
+      final p=await widget.db.query('products',orderBy:'name');
+      final a=await widget.db.query('parties',where:'kind=?',whereArgs:[sale?'customer':'supplier'],orderBy:'name');
+      if(mounted)setState((){rows=data;products=p;parties=a;});
+    }catch(e){message(e.toString());}
+  }
+  void message(String s){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(s)));}
+  Future<void> save() async {
+    if(busy)return;
+    setState(()=>busy=true);
+    try{
+      if(trade){
+        final id=await Ledger(widget.db).trade(sale:sale,credit:credit,partyId:party,lines:List.of(cart));
+        if(mounted)setState(()=>cart.clear());
+        message('Posted document #$id');
+      }else{
+        if(name.text.trim().isEmpty)throw ArgumentError('Name required');
+        if(inventory){
+          if(code.text.trim().isEmpty)throw ArgumentError('SKU required');
+          await widget.db.insert('products',{'name':name.text.trim(),'sku':code.text.trim(),'price':parseMoney(price.text)});
+        }else{
+          await widget.db.insert('parties',{'kind':kind,'name':name.text.trim(),'phone':code.text.trim()});
+        }
+        name.clear();code.clear();price.clear();
+        message('Saved');
+      }
+      await load();
+    }catch(e){message(e.toString());}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  void addLine(){
+    try{
+      if(product==null)throw ArgumentError('Select product');
+      final n=int.parse(qty.text);
+      final cents=parseMoney(price.text);
+      if(n<=0||n>1000000||cents<=0||cents>999999999)throw ArgumentError('Invalid quantity or price');
+      setState(()=>cart.add(TradeLine(product!,n,cents)));
+    }catch(e){message(e.toString());}
+  }
+  Widget field(TextEditingController c,String label,{bool numeric=false})=>Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:c,enabled:!busy,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:label,border:const OutlineInputBorder())));
+  String productName(int id)=>products.firstWhere((p)=>p['id']==id,orElse:()=>{'name':'Unknown'})['name'].toString();
+  @override
+  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:Text(widget.module)),body:ListView(padding:const EdgeInsets.all(16),children:[
+    if(trade)...[
+      DropdownButtonFormField<int>(value:party,isExpanded:true,decoration:InputDecoration(labelText:sale?'Customer (optional for cash)':'Supplier (optional for cash)'),items:[const DropdownMenuItem<int>(value:null,child:Text('None')),for(final p in parties)DropdownMenuItem<int>(value:p['id'] as int,child:Text(p['name'].toString()))],onChanged:busy?null:(v)=>setState(()=>party=v)),
+      SwitchListTile(title:const Text('Credit transaction'),value:credit,onChanged:busy?null:(v)=>setState(()=>credit=v)),
+      DropdownButtonFormField<int>(value:product,isExpanded:true,decoration:const InputDecoration(labelText:'Product'),items:[for(final p in products)DropdownMenuItem<int>(value:p['id'] as int,child:Text("${p['name']} · stock ${p['qty']}"))],onChanged:busy?null:(v){setState(()=>product=v);if(v!=null&&sale){price.text=((products.firstWhere((p)=>p['id']==v)['price'] as int)/100).toStringAsFixed(2);}}),
+      field(qty,'Quantity (whole units)',numeric:true),field(price,'Unit price (RM)',numeric:true),
+      OutlinedButton(onPressed:busy?null:addLine,child:const Text('Add line')),
+      for(var i=0;i<cart.length;i++)ListTile(title:Text(productName(cart[i].productId)),subtitle:Text('${cart[i].qty} × ${money(cart[i].price)}'),trailing:IconButton(icon:const Icon(Icons.delete_outline),onPressed:busy?null:()=>setState(()=>cart.removeAt(i)))),
+      Text('Total: ${money(cart.fold<int>(0,(s,l)=>s+l.qty*l.price))}',style:Theme.of(context).textTheme.titleLarge),
+      FilledButton(onPressed:busy||cart.isEmpty?null:save,child:const Text('Post transaction')),
+      const Divider(),const Text('Posted transactions'),
+    ]else if(!accounting)...[
+      field(name,inventory?'Product name':'Name'),field(code,inventory?'SKU':'Phone'),
+      if(inventory)field(price,'Selling price (RM)',numeric:true),
+      FilledButton(onPressed:busy?null:save,child:const Text('Add record')),const Divider(),
+    ]else ...[
+      const Text('Chart of accounts'),
+      for(final a in accounts.entries)ListTile(title:Text('${a.key} · ${a.value}')),
+      const Divider(),const Text('Posted ledger balances'),
+    ],
+    for(final r in rows)
+      if(accounting)ListTile(title:Text(accounts[r['account']]??r['account'].toString()),subtitle:Text('Debit ${money(r['debit'] as int)} · Credit ${money(r['credit'] as int)}'))
+      else if(trade)ListTile(title:Text("Document #${r['id']} · ${money(r['total'] as int)}"),subtitle:Text("${r['created']} · ${r['credit']==1?'Credit':'Cash'}"))
+      else if(inventory)ListTile(title:Text(r['name'].toString()),subtitle:Text("${r['sku']} · Stock ${r['qty']} · ${money(r['price'] as int)}"))
+      else ListTile(title:Text(r['name'].toString()),subtitle:Text(r['phone'].toString())),
+  ]));
+}
