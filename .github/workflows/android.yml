@@ -21,6 +21,7 @@ jobs:
       - run: flutter create --platforms=android --org com.nexaledger --project-name nexaledger --no-pub .
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos lib
+      - run: flutter test test/ledger_test.dart
       - run: flutter build apk --debug
       - uses: actions/upload-artifact@v4
         with:
