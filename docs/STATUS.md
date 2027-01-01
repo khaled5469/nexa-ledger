@@ -3,7 +3,7 @@
 Offline-first Android Flutter and SQLite application for wholesale business. Use synthetic data only; it is not a production-ready accounting system.
 
 ## Implemented
-- Local single-company setup in MYR.
+- Local single-company setup in MYR. Optional app passphrase lock with salted PBKDF2, startup lock and auto-lock after backgrounding for 30 seconds. This is UI access control, not encryption; exported backups remain sensitive.
 - Product/SKU, customer and supplier records.
 - Cash/credit sales and purchases, stock-on-hand and moving-average stock value.
 - Double-entry journals, customer/supplier statements and settlements.
@@ -13,7 +13,7 @@ Offline-first Android Flutter and SQLite application for wholesale business. Use
 - Additive schema v3 migration preserves v2 data; SQLite integration tests cover posting, rollback, settlement bounds and migration.
 
 ## Remaining work
-- Device validation of backup migration and restore, authentication/security, safe correction and reversal/audit workflow, period filters and opening balances.
+- Device validation of backup migration and restore and app-lock lifecycle; database encryption/security, safe correction and reversal/audit workflow, period filters and opening balances.
 - Purchasing workflows, stock counts/adjustments, dashboard and search, and real device testing.
 - Malaysian tax and e-invoicing compliance requires independent validation before business use. No production security or statutory reporting claims.
 

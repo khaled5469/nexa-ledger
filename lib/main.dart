@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'app_lock.dart';
 import 'ledger.dart';
 import 'business.dart';
 import 'reports.dart';
@@ -18,20 +20,29 @@ Future<void> main() async {
   runApp(NexaLedger(db: db));
 }
 
-class NexaLedger extends StatelessWidget {
+class NexaLedger extends StatefulWidget {
   const NexaLedger({super.key, required this.db});
   final Database db;
+  @override State<NexaLedger> createState()=>_NexaLedgerState();
+}
+
+class _NexaLedgerState extends State<NexaLedger>{
+  final lockRequest=ValueNotifier<int>(0);
+  late final lockStore=LockStore(File(p.join(p.dirname(widget.db.path),'nexaledger-app-lock.json')));
+  @override void dispose(){lockRequest.dispose();super.dispose();}
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'NexaLedger', debugShowCheckedModeBanner: false,
     theme: ThemeData(colorSchemeSeed: const Color(0xff17465b), useMaterial3: true),
     darkTheme: ThemeData(colorSchemeSeed: const Color(0xff17465b), brightness: Brightness.dark, useMaterial3: true),
-    home: CompanyHome(db: db),
+    builder: (context, child)=>AppLock(store:lockStore,request:lockRequest,child:child!),
+    home: CompanyHome(db: widget.db,onLock:()=>lockRequest.value++),
   );
 }
 
 class CompanyHome extends StatefulWidget {
-  const CompanyHome({super.key, required this.db});
+  const CompanyHome({super.key, required this.db, this.onLock});
+  final VoidCallback? onLock;
   final Database db;
   @override
   State<CompanyHome> createState() => _CompanyHomeState();
@@ -70,7 +81,7 @@ class _CompanyHomeState extends State<CompanyHome> {
   void dispose() { controller.dispose(); super.dispose(); }
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('NexaLedger')),
+    appBar: AppBar(title: const Text('NexaLedger'),actions:[if(widget.onLock!=null)IconButton(onPressed:widget.onLock,tooltip:'App lock',icon:const Icon(Icons.lock_outline))]),
     body: loading ? const Center(child: CircularProgressIndicator()) : ListView(
       padding: const EdgeInsets.all(24),
       children: [
