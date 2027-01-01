@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build22]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 > NexaLedger.apk.gz
+          echo 'b697ed3d77865e3a102f8c4f778e18c6c5ffdcfacc6af93b1c23c7b383601538  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '3cb4400fab5b6be609a63f1426986fa94361fcdc7d134e521f2a5a0bb27c5e93  NexaLedger.apk' | sha256sum -c -
+          gh release create development-22 NexaLedger.apk -R "$GH_REPO" --target af87e7b1462cb0fa8005660acb03a8710404af27 --title 'NexaLedger development build 22 (0.1.2)' --notes 'Development preview: optional local passphrase lock, startup and manual locking, relock after at least 30 seconds backgrounded. This is app access control, not database encryption; export and protect your backups. All 14 app tests passed. Same signer as build 21; export a backup before updating. If upgrading directly from 18, verify your old database backup outside the app before uninstalling if Android rejects the update. Sample data only; physical device checks pending.' --latest
