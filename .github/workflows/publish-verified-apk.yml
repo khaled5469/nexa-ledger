@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build21]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 > NexaLedger.apk.gz
+          echo 'ed04bbe4f5b29d137e65985dbdad01049d56896873c2cf0b9507707ec652c9a2  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'dead35d9f178f02d6d39f60a23a0d1e14a3bede828bd91d6f25c24c78b78f83e  NexaLedger.apk' | sha256sum -c -
+          gh release create development-21 NexaLedger.apk -R "$GH_REPO" --target 474350a3278645f0d5bc446312cc6313c2fe844c --title 'NexaLedger development build 21 (0.1.1)' --notes 'Development preview: owner contributions, expenses, drawings, financial reporting, and validated v2/v3 backup restore. New stable signing key: export the old app database to trusted external storage before installing. If Android refuses update from Build 18, verify the backup is safely outside the app before uninstalling; install Build 21 and restore from fresh setup. Use sample data only; actual device restore remains unverified.' --latest
