@@ -1,0 +1,84 @@
+import 'package:flutter/material.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:path/path.dart' as p;
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
+    version: 1, onCreate: (db, version) async {
+      await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
+    });
+  runApp(NexaLedger(db: db));
+}
+
+class NexaLedger extends StatelessWidget {
+  const NexaLedger({super.key, required this.db});
+  final Database db;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'NexaLedger', debugShowCheckedModeBanner: false,
+    theme: ThemeData(colorSchemeSeed: const Color(0xff17465b), useMaterial3: true),
+    darkTheme: ThemeData(colorSchemeSeed: const Color(0xff17465b), brightness: Brightness.dark, useMaterial3: true),
+    home: CompanyHome(db: db),
+  );
+}
+
+class CompanyHome extends StatefulWidget {
+  const CompanyHome({super.key, required this.db});
+  final Database db;
+  @override
+  State<CompanyHome> createState() => _CompanyHomeState();
+}
+
+class _CompanyHomeState extends State<CompanyHome> {
+  final controller = TextEditingController();
+  String? company;
+  String? error;
+  bool loading = true;
+  bool saving = false;
+  @override
+  void initState() { super.initState(); load(); }
+  Future<void> load() async {
+    try {
+      final rows = await widget.db.query('company', where: 'id = 1');
+      if (!mounted) return;
+      setState(() { company = rows.isEmpty ? null : rows.first['name'] as String; loading = false; });
+    } catch (e) { if (mounted) setState(() { error = 'Could not read company data.'; loading = false; }); }
+  }
+  Future<void> save() async {
+    final name = controller.text.trim();
+    if (name.isEmpty || saving) return;
+    setState(() { saving = true; error = null; });
+    try {
+      await widget.db.insert('company', {'id': 1, 'name': name}, conflictAlgorithm: ConflictAlgorithm.replace);
+      if (mounted) setState(() { company = name; });
+    } catch (e) { if (mounted) setState(() { error = 'Could not save company.'; }); }
+    finally { if (mounted) setState(() { saving = false; }); }
+  }
+  @override
+  void dispose() { controller.dispose(); super.dispose(); }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('NexaLedger')),
+    body: loading ? const Center(child: CircularProgressIndicator()) : ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        if (error != null) Text(error!),
+        if (company == null) ...[
+          Text('Set up your company', style: Theme.of(context).textTheme.headlineSmall),
+          const SizedBox(height: 16),
+          TextField(controller: controller, decoration: const InputDecoration(labelText: 'Company name', border: OutlineInputBorder())),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: saving ? null : save, child: const Text('Save company')),
+        ] else ...[
+          Text(company!, style: Theme.of(context).textTheme.headlineMedium),
+          const Text('Malaysia · MYR'),
+          const SizedBox(height: 16),
+          const Card(child: Padding(padding: EdgeInsets.all(16), child: Text('Development preview — financial transactions are not enabled.'))),
+          for (final module in ['Point of Sale','Sales','Purchases','Inventory','Customers','Suppliers','Accounting','Reports'])
+            ListTile(leading: const Icon(Icons.lock_outline), title: Text(module), subtitle: const Text('Not implemented yet')),
+        ],
+      ],
+    ),
+  );
+}
