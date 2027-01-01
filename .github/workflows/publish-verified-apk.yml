@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build25]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble and verify signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '03065fadca1b8a207a9916ea2a8a8c6ad3c16a37585a764964ca7ff5429df297  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '79ce428057ea3997cb9bb3e48e2554a395359f8ffafff90a9856daf28b905c02  NexaLedger.apk' | sha256sum -c -
+          gh release create development-25 NexaLedger.apk -R "$GH_REPO" --target 290b4a256b69357d803c144da9fe090a2a2f7465 --title 'NexaLedger development build 25 (0.1.5)' --notes 'Development preview: stock counts with inventory gain/loss journals, audit history, stale data guard and backup migration. 25 tests passed. Same Android signer as builds 21–24; export a verified external backup before updating. Sample data only; physical Android and statutory validation pending.' --latest
