@@ -1,0 +1,76 @@
+import 'package:sqflite/sqflite.dart';
+
+int parseMoney(String value) {
+  final m = RegExp(r'^([0-9]{1,9})(?:\.([0-9]{1,2}))?$').firstMatch(value.trim());
+  if (m == null) throw const FormatException('Enter a positive amount with up to two decimal places');
+  return int.parse(m[1]!) * 100 + int.parse((m[2] ?? '').padRight(2, '0'));
+}
+String money(int cents) => 'RM ${(cents / 100).toStringAsFixed(2)}';
+
+const accounts = {
+  '1000':'Cash', '1100':'Accounts receivable', '1200':'Inventory',
+  '2000':'Accounts payable', '3000':'Owner capital',
+  '4000':'Sales revenue', '5000':'Cost of goods sold'
+};
+
+Future<void> migrateLedger(Database db) async {
+  await db.execute('CREATE TABLE parties(id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN (\'customer\',\'supplier\')), name TEXT NOT NULL, phone TEXT NOT NULL DEFAULT \'\')');
+  await db.execute('CREATE TABLE products(id INTEGER PRIMARY KEY, sku TEXT NOT NULL UNIQUE, name TEXT NOT NULL, price INTEGER NOT NULL CHECK(price>=0), qty INTEGER NOT NULL DEFAULT 0 CHECK(qty>=0), stock_value INTEGER NOT NULL DEFAULT 0 CHECK(stock_value>=0))');
+  await db.execute('CREATE TABLE documents(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, party_id INTEGER REFERENCES parties(id), created TEXT NOT NULL, total INTEGER NOT NULL, credit INTEGER NOT NULL)');
+  await db.execute('CREATE TABLE document_lines(id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL REFERENCES documents(id), product_id INTEGER NOT NULL REFERENCES products(id), qty INTEGER NOT NULL CHECK(qty>0), unit_price INTEGER NOT NULL, cost INTEGER NOT NULL)');
+  await db.execute('CREATE TABLE journal(id INTEGER PRIMARY KEY, document_id INTEGER NOT NULL REFERENCES documents(id), account TEXT NOT NULL, debit INTEGER NOT NULL CHECK(debit>=0), credit INTEGER NOT NULL CHECK(credit>=0), CHECK(debit=0 OR credit=0))');
+}
+
+class TradeLine {
+  const TradeLine(this.productId, this.qty, this.price);
+  final int productId, qty, price;
+}
+class Ledger {
+  Ledger(this.db);
+  final Database db;
+  Future<int> trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines}) async {
+    if (lines.isEmpty || lines.any((l) => l.qty <= 0 || l.qty > 1000000 || l.price <= 0 || l.price > 999999999)) {
+      throw ArgumentError('Invalid transaction lines');
+    }
+    if (credit && partyId == null) throw ArgumentError('Credit requires a customer or supplier');
+    return db.transaction((tx) async {
+      if (partyId != null) {
+        final party = await tx.query('parties', where: 'id=? AND kind=?', whereArgs: [partyId, sale ? 'customer':'supplier']);
+        if (party.isEmpty) throw StateError('Invalid trading party');
+      }
+      final total = lines.fold<int>(0, (s,l) => s + l.qty*l.price);
+      if (total > 9000000000000000) throw ArgumentError('Transaction too large');
+      final id = await tx.insert('documents', {'kind':sale?'sale':'purchase','party_id':partyId,'created':DateTime.now().toUtc().toIso8601String(),'total':total,'credit':credit?1:0});
+      var costTotal = 0;
+      for (final l in lines) {
+        final rows = await tx.query('products', where:'id=?',whereArgs:[l.productId]);
+        if (rows.isEmpty) throw StateError('Product missing');
+        final row = rows.single;
+        final qty = row['qty'] as int, value = row['stock_value'] as int;
+        if (sale && qty < l.qty) throw StateError('Insufficient stock: ${row['name']}');
+        final cost = sale ? (value * l.qty ~/ qty) : l.qty*l.price;
+        final newQty = qty + (sale ? -l.qty : l.qty);
+        final newValue = value + (sale ? -cost : cost);
+        if (newQty > 100000000 || newValue > 9000000000000000) throw StateError('Stock limit exceeded');
+        await tx.update('products', {'qty':newQty,'stock_value':newValue},where:'id=?',whereArgs:[l.productId]);
+        await tx.insert('document_lines',{'document_id':id,'product_id':l.productId,'qty':l.qty,'unit_price':l.price,'cost':cost});
+        costTotal += cost;
+      }
+      Future<void> entry(String account,int debit,int credit) async {
+        if (debit==0 && credit==0) return;
+        await tx.insert('journal',{'document_id':id,'account':account,'debit':debit,'credit':credit});
+      }
+      if (sale) {
+        await entry(credit?'1100':'1000',total,0);
+        await entry('4000',0,total);
+        await entry('5000',costTotal,0);
+        await entry('1200',0,costTotal);
+      } else {
+        await entry('1200',total,0);
+        await entry(credit?'2000':'1000',0,total);
+      }
+      return id;
+    });
+  }
+  Future<List<Map<String,Object?>>> balances() => db.rawQuery('SELECT account, SUM(debit) AS debit, SUM(credit) AS credit FROM journal GROUP BY account ORDER BY account');
+}
