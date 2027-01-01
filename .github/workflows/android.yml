@@ -18,6 +18,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.50.4'
       - run: flutter create --platforms=android --org com.nexaledger --project-name nexaledger --no-pub .
       - name: Remove generated template test only
         run: |
@@ -25,6 +26,28 @@ jobs:
             rm -f test/widget_test.dart
           fi
       - run: flutter pub get
+      # file_picker 11.0.3 assumes AGP 9 always enables built-in Kotlin.
+      # Flutter 3.50 uses legacy Kotlin for share_plus; keep both plugins consistent.
+      # Fail closed if the dependency layout changes. Remove this workaround on migration.
+      - name: Align file picker with legacy Kotlin
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from urllib.parse import urlparse, unquote
+          config = Path(".dart_tool/package_config.json").resolve()
+          picker = next(p for p in json.loads(config.read_text())["packages"] if p["name"] == "file_picker")
+          uri = urlparse(picker["rootUri"])
+          root = Path(unquote(uri.path)) if uri.scheme == "file" else (config.parent / unquote(uri.path)).resolve()
+          gradle = root / "android/build.gradle"
+          source = gradle.read_text()
+          assert "version: 11.0.3" in (root / "pubspec.yaml").read_text(), "Review file_picker compatibility before changing versions"
+          assert source.count("if (!isAgp9OrAbove) {") == 2, "Unexpected file_picker Gradle layout"
+          gradle.write_text(source.replace("if (!isAgp9OrAbove) {", "if (!isAgp9OrAbove || rootProject.findProperty('android.builtInKotlin') == 'false') {"))
+          props = Path("android/gradle.properties")
+          lines = [line for line in props.read_text().splitlines() if not line.startswith(("android.builtInKotlin=", "android.newDsl="))]
+          props.write_text("\n".join(lines + ["android.builtInKotlin=false", "android.newDsl=false", ""]))
+          PY
       - run: flutter analyze --no-fatal-infos lib
       - run: flutter test
       - run: flutter build apk --release
