@@ -108,7 +108,7 @@ class _BusinessPageState extends State<BusinessPage> {
       if(reversed)Text("Reversed by #${row['reversed_by']}"),
       if(isReversal)Text("Reverses #${row['reverses_id']} · ${row['memo']}"),
       if(!reversed&&!isReversal)...[
-        if(sale)OutlinedButton(onPressed:busy?null:()async{try{await shareInvoice(widget.db,row['id'] as int);}catch(e){message(e.toString());}},child:const Text('Share PDF invoice')),
+        if(sale)OutlinedButton(key:ValueKey("review-invoice-${row['id']}"),onPressed:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>InvoicePage(db:widget.db,id:row['id'] as int)));if(mounted)await load();},child:const Text('Review invoice')),
         OutlinedButton(key:ValueKey("reverse-trade-${row['id']}"),onPressed:busy?null:()=>reverseTrade(row),child:const Text('Reverse transaction')),
       ],
     ])));

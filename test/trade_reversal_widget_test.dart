@@ -82,7 +82,7 @@ void main() {
         });
         expect(find.textContaining('Reverses #$sale'), findsOneWidget);
         expect(find.text('Reversed by #${sale + 1}'), findsOneWidget);
-        expect(find.text('Share PDF invoice'), findsNothing);
+        expect(find.text('Review invoice'), findsNothing);
         expect(action, findsNothing);
         expect(tester.takeException(), isNull);
       } finally {

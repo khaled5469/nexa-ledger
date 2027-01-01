@@ -6,8 +6,9 @@ import 'package:nexaledger/report_data.dart';
 import 'package:nexaledger/restore.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
-Future<Database> makeTradeDb(String path, {int version = 8}) =>
-    databaseFactoryFfi.openDatabase(
+Future<Database> makeTradeDb(String path,
+        {int version = 8, DatabaseFactory? factory}) =>
+    (factory ?? databaseFactoryFfi).openDatabase(
       path,
       options: OpenDatabaseOptions(
         version: version,

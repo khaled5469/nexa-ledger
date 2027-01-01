@@ -1,7 +1,7 @@
 name: nexaledger
 description: Offline-first wholesale accounting foundation
 publish_to: none
-version: 0.1.9+10
+version: 0.1.10+11
 environment:
   sdk: '>=3.4.0 <4.0.0'
 dependencies:
@@ -19,3 +19,7 @@ dev_dependencies:
     sdk: flutter
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/DejaVuSans.ttf
+    - assets/fonts/DejaVuSans-Bold.ttf
+    - assets/fonts/LICENSE-DejaVu.txt
