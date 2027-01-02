@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build37]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo 'cd19bc52381dad63cf41b71ea021f2dac91351af6d2c314c70261c25f39093ca  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'f74a01e124ccde2476df94de898b0eb9015e1dfebd3c3c2337be2ed36d1e0045  NexaLedger.apk' | sha256sum -c -
+          gh release create development-37 NexaLedger.apk -R "$GH_REPO" --target ac318371d6a1d2d76932e5a3cad8a09f0178baa2 --title 'NexaLedger development build 37 (0.1.17)' --notes 'Optional product buying reference price and exact markup, responsive inventory List/Grid views, signed financial charts and transparent completed-month shop performance indicator. Schema v11 additive, prior demo/real backups remain readable. All 95 tests passed twice. Export a private backup before updating; actual phone install not verified.' --latest
