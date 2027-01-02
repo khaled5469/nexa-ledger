@@ -41,7 +41,7 @@ void main() {
     final db = await makeTradeDb(path),
         target = await makeTradeDb(inMemoryDatabasePath);
     try {
-      expect(await db.getVersion(), 10);
+      expect(await db.getVersion(), 11);
       final catalog = ProductCatalog(db), old = (await catalog.load()).single;
       expect(old['unit'], 'unit');
       expect(old['detail_id'], isNull);

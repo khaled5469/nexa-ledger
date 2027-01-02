@@ -11,7 +11,7 @@ Future<Database> openNexaDatabase(
   return (factory ?? databaseFactory).openDatabase(
     path,
     options: OpenDatabaseOptions(
-      version: 10,
+      version: 11,
       singleInstance: singleInstance,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
       onUpgrade: (db, old, next) async {
@@ -24,6 +24,7 @@ Future<Database> openNexaDatabase(
         if (old < 8) await migrateTradeReversals(db);
         if (old < 9) await migrateProductDetails(db);
         if (old < 10) await migrateProductDates(db);
+        if (old < 11) await migrateProductReferencePrices(db);
       },
       onCreate: (db, version) async {
         await db.execute(
@@ -38,6 +39,7 @@ Future<Database> openNexaDatabase(
         await migrateTradeReversals(db);
         await migrateProductDetails(db);
         await migrateProductDates(db);
+        await migrateProductReferencePrices(db);
       },
     ),
   );

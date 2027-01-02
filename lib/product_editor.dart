@@ -28,6 +28,9 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
         ? ''
         : priceInput(widget.initial!['price'] as int),
   );
+  late final buying = TextEditingController(
+      text:
+          details.buyingPrice == null ? '' : priceInput(details.buyingPrice!));
   late final category = TextEditingController(text: details.category),
       brand = TextEditingController(text: details.brand),
       barcode = TextEditingController(text: details.barcode),
@@ -44,6 +47,7 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
       name,
       sku,
       price,
+      buying,
       category,
       brand,
       barcode,
@@ -71,6 +75,7 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
         unit: unit.text,
         description: description.text,
         reorder: reorder.text,
+        buyingPrice: buying.text,
       );
       final catalog = ProductCatalog(widget.db);
       final initial = widget.initial;
@@ -110,12 +115,14 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
     String? hint,
     bool numeric = false,
     bool integer = false,
+    bool livePricing = false,
   }) =>
       Padding(
         padding: const EdgeInsets.only(top: 12),
         child: TextField(
           key: ValueKey(key),
           controller: c,
+          onChanged: livePricing ? (_) => setState(() {}) : null,
           enabled: !busy && !stale,
           keyboardType: numeric
               ? TextInputType.numberWithOptions(decimal: !integer)
@@ -127,6 +134,53 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
           ),
         ),
       );
+  Widget pricingSummary() {
+    final colors = Theme.of(context).colorScheme;
+    int? cost, sell;
+    bool valid = true;
+    try {
+      cost = parseReferenceBuyingPrice(buying.text);
+    } catch (_) {
+      valid = false;
+    }
+    try {
+      sell = masterPrice(price.text);
+    } catch (_) {
+      valid = false;
+    }
+    final mark = valid && sell != null ? productMarkup(cost, sell) : null;
+    final value = valid && sell != null && cost != null ? sell - cost : null;
+    final explanation = buying.text.trim().isEmpty
+        ? 'Enter a buying price to calculate markup.'
+        : !valid
+            ? 'Enter valid prices to calculate markup.'
+            : cost == 0
+                ? 'Markup is undefined when the buying price is zero.'
+                : 'Markup = (selling price − buying price) ÷ buying price. Reference only; actual profit uses posted purchase cost.';
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+          color: colors.primaryContainer,
+          borderRadius: BorderRadius.circular(12)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Product markup', style: Theme.of(context).textTheme.labelMedium),
+        Text(mark ?? '—',
+            key: const Key('product-markup'),
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+                color: value != null && value < 0
+                    ? colors.error
+                    : colors.onPrimaryContainer)),
+        if (value != null)
+          Text('Price difference per unit: ${money(value)}',
+              key: const Key('product-price-difference')),
+        const SizedBox(height: 4),
+        Text(explanation, style: Theme.of(context).textTheme.bodySmall),
+      ]),
+    );
+  }
+
   Widget section(String title, IconData icon, List<Widget> children) => Card(
         margin: const EdgeInsets.only(bottom: 12),
         child: Padding(
@@ -161,14 +215,20 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
     return PopScope(
       canPop: !busy,
       child: Scaffold(
-        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.inventory,enabled:!busy,aboveActions:true),
+        floatingActionButton: nexaWorkspaceMenu(
+            context, WorkspaceSection.inventory,
+            enabled: !busy, aboveActions: true),
         appBar: AppBar(
           title: Text(initial == null ? 'New product' : 'Edit product'),
         ),
         body: ListView(
           padding: nexaPagePadding(context),
           children: [
-            NexaPageIntro(kicker:'Stock / product details',title:initial==null?'Create a product':'Product details',subtitle:'Name, SKU and selling price are required. Other details are optional.'),
+            NexaPageIntro(
+                kicker: 'Stock / product details',
+                title: initial == null ? 'Create a product' : 'Product details',
+                subtitle:
+                    'Name, SKU and selling price are required. Other details are optional.'),
             if (initial != null) ...[
               Text('Created: ${recordDate(initial['created_at'])}'),
               Text('Details updated: ${recordDate(initial['updated_at'])}'),
@@ -211,11 +271,21 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
             ]),
             section('Price & stock', Icons.sell_outlined, [
               field(
+                buying,
+                'Buying price (RM)',
+                'product-buying-price',
+                hint: 'Optional · leave blank if unknown',
+                numeric: true,
+                livePricing: true,
+              ),
+              field(
                 price,
                 'Selling price (RM) *',
                 'master-price',
                 numeric: true,
+                livePricing: true,
               ),
+              pricingSummary(),
               field(
                 unit,
                 'Stock unit label',

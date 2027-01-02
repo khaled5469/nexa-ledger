@@ -388,6 +388,7 @@ Future<void> _seed(Database db, DateTime now) async {
           unit: v.unit,
           description: v.description,
           reorderLevel: math.max(3, v.monthlyUnits ~/ 4),
+          buyingPrice: v.cost,
         ),
       ),
     );

@@ -220,6 +220,9 @@ void main() {
         await tap(menu);
         await tap(find.widgetWithText(ListTile, 'Inventory').last);
         await waitFor(find.byType(BusinessPage));
+        await waitFor(find.byKey(const Key('inventory-list-sliver')));
+        await tester.scrollUntilVisible(find.text('Baja Buah 1kg'), 140,
+            scrollable: find.byType(Scrollable).first);
         await waitFor(find.text('Baja Buah 1kg'));
         expect(find.byKey(const Key('agri-demo-banner')), findsOneWidget);
         expect(find.text('Real product'), findsNothing);

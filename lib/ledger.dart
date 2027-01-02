@@ -63,6 +63,11 @@ Future<void> migrateProductDetails(DatabaseExecutor db) async {
 Future<void> migrateProductDates(DatabaseExecutor db) async {
   await db.execute("CREATE TABLE product_dates(id INTEGER PRIMARY KEY REFERENCES products(id), created_at TEXT, updated_at TEXT NOT NULL)");
 }
+// v11: optional buying-price reference, deliberately separate from posted
+// acquisition costs, moving-average inventory value, and journal entries.
+Future<void> migrateProductReferencePrices(DatabaseExecutor db) async {
+  await db.execute("CREATE TABLE product_reference_prices(id INTEGER PRIMARY KEY REFERENCES products(id), buying_price INTEGER NOT NULL CHECK(typeof(buying_price)='integer' AND buying_price>=0 AND buying_price<=999999999))");
+}
 const tradeReversalKinds=['sale_reversal','purchase_reversal'];
 const settlementReversalKinds=['receipt_reversal','payment_reversal'];
 enum OpeningKind { cash, receivable, payable, inventory }

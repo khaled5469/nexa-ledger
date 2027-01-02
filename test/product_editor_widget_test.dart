@@ -60,7 +60,9 @@ void main() {
         await field('master-name', 'Detailed product');
         await field('master-code', 'DP-1');
         await field('product-barcode', '000123');
+        await field('product-buying-price', '8.00');
         await field('master-price', '12.34');
+        expect(find.text('54.25%'), findsOneWidget);
         await field('product-unit', 'carton');
         await field('product-reorder', '5');
         await field('product-category', 'Materials');
@@ -76,6 +78,7 @@ void main() {
           id = r['id'] as int;
           expect(r['barcode'], '000123');
           expect(r['price'], 1234);
+          expect(r['buying_price'], 800);
           expect(r['reorder_level'], 5);
           expect(r['qty'], 0);
           date = recordDate(r['updated_at']);
@@ -107,6 +110,22 @@ void main() {
         await tester.enterText(search, date.split(' ').first);
         await tester.pumpAndSettle();
         expect(find.text('Detailed product'), findsOneWidget);
+        final edit = find.byKey(ValueKey('edit-master-$id'));
+        await tester.ensureVisible(edit);
+        await tester.tap(edit);
+        await flush();
+        await field('product-buying-price', '20.00');
+        await field('master-price', '12.34');
+        expect(find.text('-38.30%'), findsOneWidget);
+        await tester.tap(find.text('Save details'));
+        await flush();
+        await tester.runAsync(() async {
+          final row = (await ProductCatalog(db).load()).single;
+          expect(row['buying_price'], 2000);
+          expect(row['qty'], 4);
+          expect(row['stock_value'], 400);
+          expect((await db.query('documents')).length, 1);
+        });
         expect(tester.takeException(), isNull);
       } finally {
         await tester.pumpWidget(const SizedBox());

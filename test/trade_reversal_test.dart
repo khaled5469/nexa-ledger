@@ -8,7 +8,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<Database> makeTradeDb(
   String path, {
-  int version = 10,
+  int version = 11,
   DatabaseFactory? factory,
 }) =>
     (factory ?? databaseFactoryFfi).openDatabase(
@@ -30,11 +30,13 @@ Future<Database> makeTradeDb(
           if (version >= 8) await migrateTradeReversals(db);
           if (version >= 9) await migrateProductDetails(db);
           if (version >= 10) await migrateProductDates(db);
+          if (version >= 11) await migrateProductReferencePrices(db);
         },
         onUpgrade: (db, old, next) async {
           if (old < 8 && next >= 8) await migrateTradeReversals(db);
           if (old < 9 && next >= 9) await migrateProductDetails(db);
           if (old < 10 && next >= 10) await migrateProductDates(db);
+          if (old < 11 && next >= 11) await migrateProductReferencePrices(db);
         },
       ),
     );

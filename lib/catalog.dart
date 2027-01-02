@@ -12,9 +12,11 @@ class ProductDetails {
     this.unit = 'unit',
     this.description = '',
     this.reorderLevel = 0,
+    this.buyingPrice,
   });
   final String category, brand, barcode, unit, description;
   final int reorderLevel;
+  final int? buyingPrice;
   factory ProductDetails.fromRow(Map<String, Object?> row) => ProductDetails(
         category: row['category'] as String? ?? '',
         brand: row['brand'] as String? ?? '',
@@ -22,6 +24,7 @@ class ProductDetails {
         unit: row['unit'] as String? ?? 'unit',
         description: row['description'] as String? ?? '',
         reorderLevel: row['reorder_level'] as int? ?? 0,
+        buyingPrice: row['buying_price'] as int?,
       );
   factory ProductDetails.parse({
     required String category,
@@ -30,6 +33,7 @@ class ProductDetails {
     required String unit,
     required String description,
     required String reorder,
+    String buyingPrice = '',
   }) {
     final level = int.tryParse(reorder.trim().isEmpty ? '0' : reorder.trim());
     if (level == null || level < 0 || level > 100000000)
@@ -47,6 +51,7 @@ class ProductDetails {
       ),
       description: masterText(description, 'Description', optional: true),
       reorderLevel: level,
+      buyingPrice: parseReferenceBuyingPrice(buyingPrice),
     );
   }
   Map<String, Object?> get fields => {
@@ -57,14 +62,37 @@ class ProductDetails {
         'description': description,
         'reorder_level': reorderLevel,
       };
-  ProductDetails validated() => ProductDetails.parse(
-        category: category,
-        brand: brand,
-        barcode: barcode,
-        unit: unit,
-        description: description,
-        reorder: reorderLevel.toString(),
-      );
+  ProductDetails validated() {
+    if (buyingPrice != null && (buyingPrice! < 0 || buyingPrice! > 999999999)) {
+      throw ArgumentError('Buying price must be within the supported amount.');
+    }
+    return ProductDetails.parse(
+      category: category,
+      brand: brand,
+      barcode: barcode,
+      unit: unit,
+      description: description,
+      reorder: reorderLevel.toString(),
+      buyingPrice: buyingPrice == null ? '' : priceInput(buyingPrice!),
+    );
+  }
+}
+
+/// Optional reference amount in exact sen. Zero is valid but markup has
+/// no denominator; blank means not set. This never changes actual costs.
+int? parseReferenceBuyingPrice(String input) =>
+    input.trim().isEmpty ? null : masterPrice(input);
+
+/// Markup = (selling - buying) / buying, rounded half-up to 2 decimals.
+String? productMarkup(int? buying, int selling) {
+  if (buying == null || buying <= 0 || selling < 0) return null;
+  final difference = BigInt.from(selling) - BigInt.from(buying);
+  final denom = BigInt.from(buying);
+  final basis = (difference.abs() * BigInt.from(10000) * BigInt.two + denom) ~/
+      (BigInt.two * denom);
+  final whole = basis ~/ BigInt.from(100),
+      decimal = (basis % BigInt.from(100)).toString().padLeft(2, '0');
+  return '${difference.isNegative && basis != BigInt.zero ? "-" : ""}$whole.$decimal%';
 }
 
 bool isLowStock(Map<String, Object?> row) {
@@ -84,9 +112,10 @@ class ProductCatalog {
     COALESCE(d.brand,'') AS brand, COALESCE(d.barcode,'') AS barcode,
     COALESCE(d.unit,'unit') AS unit, COALESCE(d.description,'') AS description,
     COALESCE(d.reorder_level,0) AS reorder_level,
-    dates.created_at AS created_at, dates.updated_at AS updated_at
+    dates.created_at AS created_at, dates.updated_at AS updated_at, ref.buying_price AS buying_price
     FROM products p LEFT JOIN product_details d ON d.id=p.id
-    LEFT JOIN product_dates dates ON dates.id=p.id""";
+    LEFT JOIN product_dates dates ON dates.id=p.id
+    LEFT JOIN product_reference_prices ref ON ref.id=p.id""";
   Future<List<Map<String, Object?>>> load() =>
       db.rawQuery('$_select ORDER BY p.name,p.id');
   static const _masterKeys = [
@@ -102,6 +131,7 @@ class ProductCatalog {
     'reorder_level',
     'created_at',
     'updated_at',
+    'buying_price',
   ];
   Future<void> _unique(
     DatabaseExecutor tx,
@@ -119,6 +149,19 @@ class ProductCatalog {
       whereArgs: [value, if (id != null) id],
     ))
         .isNotEmpty) throw ArgumentError('$label already exists.');
+  }
+
+  Future<void> _writeReference(
+      DatabaseExecutor tx, int id, int? buyingPrice) async {
+    if (buyingPrice == null) {
+      await tx
+          .delete('product_reference_prices', where: 'id=?', whereArgs: [id]);
+    } else {
+      // Replace only this descriptive row; never a product or ledger entry.
+      await tx.insert(
+          'product_reference_prices', {'id': id, 'buying_price': buyingPrice},
+          conflictAlgorithm: ConflictAlgorithm.replace);
+    }
   }
 
   Future<int> add(
@@ -141,6 +184,7 @@ class ProductCatalog {
       );
       final id = await tx.insert('products', basic);
       await tx.insert('product_details', {'id': id, ...details.fields});
+      await _writeReference(tx, id, details.buyingPrice);
       final now = DateTime.now().toUtc().toIso8601String();
       await tx.insert('product_dates', {
         'id': id,
@@ -188,6 +232,7 @@ class ProductCatalog {
           1) {
         throw StateError('Product details unavailable.');
       }
+      await _writeReference(tx, id, details.buyingPrice);
       final now = DateTime.now().toUtc().toIso8601String();
       if (rows.single['updated_at'] == null) {
         await tx.insert('product_dates', {

@@ -11,6 +11,7 @@ import 'record_dates.dart';
 import 'workspace_ui.dart';
 import 'trade_picker.dart';
 import 'report_data.dart';
+import 'inventory_grid.dart';
 
 /// Local text filtering never mutates, renumbers or reorders posted records.
 List<Map<String,Object?>> searchBusinessRows(List<Map<String,Object?>> rows,String query,{required bool inventory,required bool trade,bool outOfStock=false,bool lowStockOnly=false,bool inStockOnly=false,String tradeFilter="All"}) {
@@ -47,6 +48,7 @@ class _BusinessPageState extends State<BusinessPage> {
   final cart=<TradeLine>[];
   bool credit=false,busy=false,outOfStock=false,lowStockOnly=false,inStockOnly=false,loading=true,loadFailed=false;
   String tradeFilter='All';
+  InventoryViewMode inventoryView=InventoryViewMode.list;
   final search=TextEditingController();
   int? party,product;
   final name=TextEditingController(),code=TextEditingController(),price=TextEditingController(),qty=TextEditingController(text:'1');
@@ -145,9 +147,52 @@ class _BusinessPageState extends State<BusinessPage> {
         Text(r['updated_at']==null?'Details date not recorded':'Details updated ${recordDate(r['updated_at'])}',style:Theme.of(context).textTheme.bodySmall),
       ]),
       trailing:masterEditButton(r),
-      onTap:busy?null:()async{await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:r['id'] as int)));if(mounted)await load();},
+      onTap:busy?null:()=>openStockCount(r),
     ));
   }
+  Future<void> openStockCount(Map<String,Object?> row) async {
+    if(busy)return;
+    setState(()=>busy=true);
+    try{
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:row['id'] as int)));
+      if(mounted)await load();
+    }finally{if(mounted)setState(()=>busy=false);}
+  }
+  // One scrolling surface with lazy catalogue cards, even for large inventories.
+  // Both layouts consume the same filtered rows and retain search/filter state.
+  Widget inventoryBody(List<Map<String,Object?>> visibleRows)=>LayoutBuilder(builder:(context,box){
+    final padding=nexaPagePadding(context);
+    final headerPadding=EdgeInsets.fromLTRB(padding.left,padding.top,padding.right,0);
+    final cardsPadding=EdgeInsets.fromLTRB(padding.left,8,padding.right,padding.bottom);
+    final grid=inventoryView==InventoryViewMode.grid;
+    return CustomScrollView(key:const Key('inventory-catalogue-scroll'),slivers:[
+      SliverPadding(padding:headerPadding,sliver:SliverList.list(children:[
+        const NexaPageIntro(kicker:'Stock / catalogue',title:'Product catalogue',subtitle:'Search, review and manage your product information. Product details are dated when saved.'),
+        FilledButton.icon(onPressed:busy?null:()=>openProductEditor(),icon:const Icon(Icons.add),label:const Text('Add product')),
+        const SizedBox(height:12),
+        const Text('Tap a product for stock count; pencil edits details.'),
+        const SizedBox(height:8),
+        TextField(key:const Key('record-search'),controller:search,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:'Search name, SKU, barcode or date',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(tooltip:'Clear search',icon:const Icon(Icons.clear),onPressed:()=>setState(()=>search.clear())))),
+        Wrap(spacing:6,children:[
+          FilterChip(label:const Text('In stock'),selected:inStockOnly,onSelected:(v)=>setState((){inStockOnly=v;if(v){lowStockOnly=false;outOfStock=false;}})),
+          FilterChip(label:const Text('Out of stock only'),selected:outOfStock,onSelected:(v)=>setState((){outOfStock=v;if(v){lowStockOnly=false;inStockOnly=false;}})),
+          FilterChip(label:const Text('Low stock only'),selected:lowStockOnly,onSelected:(v)=>setState((){lowStockOnly=v;if(v){outOfStock=false;inStockOnly=false;}})),
+        ]),
+        Wrap(spacing:8,runSpacing:2,children:[
+          ChoiceChip(key:const Key('inventory-mode-list'),avatar:const Icon(Icons.view_list_outlined,size:20),label:const Text('List'),selected:!grid,onSelected:busy?null:(_)=>setState(()=>inventoryView=InventoryViewMode.list)),
+          ChoiceChip(key:const Key('inventory-mode-grid'),avatar:const Icon(Icons.grid_view_rounded,size:20),label:const Text('Grid'),selected:grid,onSelected:busy?null:(_)=>setState(()=>inventoryView=InventoryViewMode.grid)),
+        ]),
+        if(loading)const LinearProgressIndicator() else if(loadFailed)OutlinedButton(onPressed:load,child:const Text('Records unavailable. Retry')) else if(visibleRows.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No matching records')),
+      ])),
+      if(!loading&&!loadFailed&&visibleRows.isNotEmpty)SliverPadding(padding:cardsPadding,sliver:grid?
+        SliverGrid(key:const Key('inventory-grid-sliver'),gridDelegate:inventoryGridDelegate(context,box.maxWidth-padding.horizontal),delegate:SliverChildBuilderDelegate((context,index){
+          final row=visibleRows[index];
+          return InventoryGridCard(key:ValueKey('inventory-product-${row['id']}'),row:row,onCount:busy?null:()=>openStockCount(row),onEdit:busy?null:()=>editMaster(row));
+        },childCount:visibleRows.length)):
+        SliverList(key:const Key('inventory-list-sliver'),delegate:SliverChildBuilderDelegate((context,index)=>productCard(visibleRows[index]),childCount:visibleRows.length))
+      )else SliverToBoxAdapter(child:SizedBox(height:padding.bottom)),
+    ]);
+  });
   Widget masterEditButton(Map<String,Object?> row)=>IconButton(key:ValueKey("edit-master-${row['id']}"),tooltip:inventory?'Edit product details':'Edit contact details',icon:const Icon(Icons.edit_outlined),onPressed:busy?null:()=>editMaster(row));
   Future<void> reverseTrade(Map<String,Object?> row) async {
     if(busy||row['kind']!=(sale?'sale':'purchase')||row['reversed_by']!=null)return;
@@ -302,7 +347,7 @@ class _BusinessPageState extends State<BusinessPage> {
       appBar:AppBar(title:Text(widget.module)),
       floatingActionButton:nexaWorkspaceMenu(context,current,enabled:!busy,atSectionRoot:inventory||saleHistory,aboveActions:pos),
       bottomNavigationBar:pos?posFooter(context):null,
-      body:ListView(padding:nexaPagePadding(context),children:[
+      body:inventory?inventoryBody(visibleRows):ListView(padding:nexaPagePadding(context),children:[
     if(trade)...[
       NexaPageIntro(kicker:sale?'Trade / sales':'Trade / procurement',title:pos?'New sale':sale?'Sales':'Purchases',subtitle:pos?'Posting date recorded automatically.':sale?'Review posted transactions and invoices.':'Receive stock and track supplier costs.'),
       if(saleHistory)FilledButton.icon(onPressed:busy?null:()async{
@@ -311,12 +356,6 @@ class _BusinessPageState extends State<BusinessPage> {
       if(!pos)...[
         const SizedBox(height:16),Text('Posted transactions',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800)),
       ],
-    ]else if(inventory)...[
-      const NexaPageIntro(kicker:'Stock / catalogue',title:'Product catalogue',subtitle:'Search, review and manage your product information. Product details are dated when saved.'),
-      FilledButton.icon(onPressed:busy?null:()=>openProductEditor(),icon:const Icon(Icons.add),label:const Text('Add product')),
-      const SizedBox(height:12),
-      const Text('Tap a product for stock count; pencil edits details.'),
-      const SizedBox(height:8),
     ]else if(!accounting)...[
       NexaPageIntro(kicker:kind=='customer'?'Contacts / receivables':'Contacts / payables',title:widget.module,subtitle:'Manage contacts, statements and posted settlements.'),
       Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -339,17 +378,11 @@ class _BusinessPageState extends State<BusinessPage> {
       if(trade)Wrap(spacing:6,children:[
         for(final option in ['All','Cash','Credit','Reversed'])ChoiceChip(label:Text(option),selected:tradeFilter==option,onSelected:(_)=>setState(()=>tradeFilter=option)),
       ]),
-      if(inventory)Wrap(spacing:6,children:[
-        FilterChip(label:const Text('In stock'),selected:inStockOnly,onSelected:(v)=>setState((){inStockOnly=v;if(v){lowStockOnly=false;outOfStock=false;}})),
-        FilterChip(label:const Text('Out of stock only'),selected:outOfStock,onSelected:(v)=>setState((){outOfStock=v;if(v){lowStockOnly=false;inStockOnly=false;}})),
-        FilterChip(label:const Text('Low stock only'),selected:lowStockOnly,onSelected:(v)=>setState((){lowStockOnly=v;if(v){outOfStock=false;inStockOnly=false;}})),
-      ]),
       if(loading)const LinearProgressIndicator() else if(loadFailed)OutlinedButton(onPressed:load,child:const Text('Records unavailable. Retry')) else if(visibleRows.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No matching records')),
     ],
     if(!pos)for(final r in visibleRows)
       if(accounting)Card(child:ListTile(title:Text(accounts[r['account']]??r['account'].toString()),subtitle:Text('Debit ${money(r['debit'] as int)} · Credit ${money(r['credit'] as int)}')))
       else if(trade)postedTrade(r)
-      else if(inventory)productCard(r)
       else Card(child:ListTile(leading:CircleAvatar(backgroundColor:Theme.of(context).colorScheme.primaryContainer,child:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary)),title:Text(r['name'].toString()),subtitle:Text([if((r['phone']??'').toString().isNotEmpty)r['phone'].toString(),r['outstanding']==null?'Balance unavailable':'Outstanding: ${reportMoney(r['outstanding'] as BigInt)}',r['last_activity']==null?'No posted activity':'Last activity ${recordDate(r['last_activity'])}'].join('\n')),trailing:masterEditButton(r),onTap:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StatementPage(ledger:Ledger(widget.db),partyId:r['id'] as int,name:r['name'].toString(),customer:kind=='customer'))))),
   ])));
   }
