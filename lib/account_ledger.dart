@@ -194,8 +194,15 @@ Future<AccountHistory> loadAccountHistory(
   Database db,
   String code, {
   ReportRange? range,
-}) {
-  return db.transaction((tx) async {
+}) =>
+    db.transaction((tx) => _loadAccountHistory(tx, code, range: range),
+        exclusive: false);
+
+Future<AccountHistory> _loadAccountHistory(
+  DatabaseExecutor tx,
+  String code, {
+  ReportRange? range,
+}) async {
     final custom = await readCustomExpenses(tx), names = chartNames(custom);
     if (!names.containsKey(code)) throw ArgumentError('Unknown account');
     final expense = custom.where((a) => a.code == code).firstOrNull;
@@ -273,7 +280,6 @@ Future<AccountHistory> loadAccountHistory(
       entries: List.unmodifiable(entries.reversed),
       custom: expense,
     );
-  }, exclusive: false);
 }
 
 class JournalDocument {
@@ -450,7 +456,9 @@ class _RegisterGroup {
 /// keep each complete document together. Zero-value stock counts do not have
 /// a financial journal and therefore do not appear. No writes or SQL SUM.
 Future<JournalRegisterView> loadJournalRegister(Database db) =>
-    db.transaction((tx) async {
+    db.transaction(_loadJournalRegister, exclusive: false);
+
+Future<JournalRegisterView> _loadJournalRegister(DatabaseExecutor tx) async {
       final names = chartNames(await readCustomExpenses(tx));
       final groups = <int, _RegisterGroup>{};
       var cursor = 0;
@@ -516,4 +524,14 @@ Future<JournalRegisterView> loadJournalRegister(Database db) =>
             lines: List.unmodifiable(d.lines),
           ),
       ]);
+}
+
+/// Obtain the whole-ledger balance and selected dated account history within
+/// one SQLite read transaction, rather than checking two different snapshots.
+Future<({AccountHistory history, bool balanced})> loadAccountExportSnapshot(
+        Database db, String code, {ReportRange? range}) =>
+    db.transaction((tx) async {
+      final journal = await _loadJournalRegister(tx);
+      final history = await _loadAccountHistory(tx, code, range: range);
+      return (history: history, balanced: journal.balances);
     }, exclusive: false);

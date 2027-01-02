@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'account_ledger.dart';
+import 'account_history_export.dart';
 import 'journal_export.dart';
 import 'ledger.dart';
 import 'record_dates.dart';
@@ -238,8 +239,10 @@ class AccountHistoryPage extends StatefulWidget {
     required this.db,
     required this.code,
     this.name,
+    this.shareBytes,
   });
   final String? name;
+  final JournalCsvShare? shareBytes;
   final Database db;
   final String code;
   @override
@@ -248,6 +251,8 @@ class AccountHistoryPage extends StatefulWidget {
 
 class _AccountHistoryPageState extends State<AccountHistoryPage> {
   _LedgerPeriod period = _LedgerPeriod.all;
+  ReportRange? selectedRange;
+  bool exporting = false;
   late Future<AccountHistory> history = loadAccountHistory(
     widget.db,
     widget.code,
@@ -261,8 +266,42 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
     };
     setState(() {
       period = next;
+      selectedRange = range;
       history = loadAccountHistory(widget.db, widget.code, range: range);
     });
+  }
+
+  Future<void> exportAccount(AccountHistory reviewed) async {
+    if (exporting) return;
+    final reviewedFuture = history, reviewedRange = selectedRange;
+    setState(() => exporting = true);
+    try {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Share account ledger CSV?'),
+          content: Text(
+            '${accountCsvRange(reviewedRange)}. Opening ${ledgerBalanceText(reviewed.opening)} · Debit ${reportMoney(reviewed.debit)} · Credit ${reportMoney(reviewed.credit)} · Closing ${ledgerBalanceText(reviewed.closing)}. Every posted group in this period is included, not just visible rows. The file contains private amounts, memos and party names. Share only with someone you trust.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Share CSV')),
+          ],
+        ),
+      );
+      if (approved != true || !mounted || history != reviewedFuture ||
+          !(ModalRoute.of(context)?.isCurrent ?? false)) return;
+      await shareAccountHistoryCsv(widget.db, widget.code, reviewed,
+          range: reviewedRange, shareBytes: widget.shareBytes,
+          stillHere: () => mounted && history == reviewedFuture &&
+              (ModalRoute.of(context)?.isCurrent ?? false));
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not share account ledger. Refresh and review the records again.')),
+      );
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
   }
 
   @override
@@ -270,9 +309,20 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
         appBar: AppBar(
           title: Text(widget.name ?? accounts[widget.code] ?? 'Account'),
           actions: [
+            FutureBuilder<AccountHistory>(
+              future: history,
+              builder: (context, snapshot) => IconButton(
+                tooltip: 'Export account ledger CSV',
+                key: const ValueKey('account-ledger-export'),
+                onPressed: exporting || snapshot.connectionState != ConnectionState.done ||
+                    !snapshot.hasData || snapshot.hasError
+                    ? null : () => exportAccount(snapshot.data!),
+                icon: const Icon(Icons.file_download_outlined),
+              ),
+            ),
             IconButton(
               tooltip: 'Refresh account',
-              onPressed: () => change(period),
+              onPressed: exporting ? null : () => change(period),
               icon: const Icon(Icons.refresh),
             ),
           ],
@@ -312,7 +362,7 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                                 _LedgerPeriod.year => 'This year',
                               }),
                               selected: period == option,
-                              onSelected: (_) => change(option),
+                              onSelected: exporting ? null : (_) => change(option),
                             ),
                         ],
                       ),
