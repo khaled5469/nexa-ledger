@@ -1,0 +1,24 @@
+name: Publish verified APK
+on:
+  push:
+    branches: [apk-release-build43]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '0995a5693f9c6286d6453812788d5e9054f7ee8e76ef17ccfb41eb0e4265ecdf  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '1c2dc1a6482c1b840c455733f2326bbd64a26191c3d67f1dc645b0ada5320569  NexaLedger.apk' | sha256sum -c -
+          gh release create development-43 NexaLedger.apk -R "$GH_REPO" --target 04d8b37daeaa6a70d82466330a6015055c883199 --title 'NexaLedger development build 43 (0.1.23)' --notes 'Date-first general journal register: searchable and filterable postings, exact balanced debit/credit totals, read-only posted journal details. 128 tests passed twice; Android CI passed. Export a private backup before updating; physical phone installation unverified.' --latest
