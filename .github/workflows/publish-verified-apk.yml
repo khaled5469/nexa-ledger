@@ -1,0 +1,24 @@
+name: Publish verified APK
+on:
+  push:
+    branches: [apk-release-build41]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '51f1661c33381d0fbf64eb7284058596e8160bbd4d31270dcc71e502fcf7ffdc  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '7be923924c2892ee401bc8ba9526b228a281dacfb25699f3ecc1735516770370  NexaLedger.apk' | sha256sum -c -
+          gh release create development-41 NexaLedger.apk -R "$GH_REPO" --target ec53176b90f9bcb05edab828618a8a4f4f77f65a --title 'NexaLedger development build 41 (0.1.21)' --notes 'Custom operating expense chart accounts 6001–6099 with review, archive/reactivate, historical integrity, exact journal/report rollups, and schema v13 migration and validated older backups. 121 tests passed twice. Export a private backup before updating; actual phone install unverified.' --latest
