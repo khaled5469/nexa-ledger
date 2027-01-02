@@ -1,0 +1,24 @@
+name: Publish verified APK
+on:
+  push:
+    branches: [apk-release-build42]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '2c5331e3d6a7d917ca3b17fa4a0706aadacb1d3fff0bc01ea44bc5eb9c17705c  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '74abac23ab0275ede7ffd331d8997ae184737105deec889bd48419447ebc4966  NexaLedger.apk' | sha256sum -c -
+          gh release create development-42 NexaLedger.apk -R "$GH_REPO" --target 5949946ba4d4436ef9129ac7a5ced02cac3ab9fa --title 'NexaLedger development build 42 (0.1.22)' --notes 'Categorized cash expense entry uses general or active custom account, date-first immutable reviewed posting, exact reversal including archived accounts, clear history labels and strict older backup replay. 125 tests passed twice. Export a private backup before updating; actual phone install unverified.' --latest
