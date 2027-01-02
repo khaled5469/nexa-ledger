@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build36]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo 'a0c445be2dae129c5eb97c94b62615bb1e67e885bf3f4b969b09816ffba7228e  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'b15412dcfc3694c3a3bdcdbefa5f790b6b8e0e86ba816b0f75842ea7551bc654  NexaLedger.apk' | sha256sum -c -
+          gh release create development-36 NexaLedger.apk -R "$GH_REPO" --target a4e1f55e398957de16eb762e8fb0490d370c7ccf --title 'NexaLedger development build 36 (0.1.16)' --notes 'Full-screen searchable POS product grid, walk-in customer label and quick customer/supplier creation, and isolated fictional agriculture demo with five years of reconciled sample records and demo-only save/restore. 81 tests passed twice. Export a real company backup before updating; actual phone install not verified.' --latest
