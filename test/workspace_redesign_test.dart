@@ -212,6 +212,20 @@ void main() {
       await capture('dark-home');
       await openMenu('Sales');
       await tap(find.text('New sale'));
+      expect(find.text('Walk-in customer'), findsOneWidget);
+      expect(find.text('None'), findsNothing);
+      await tap(find.byKey(const Key('trade-new-party')));
+      expect(find.text('New customer'), findsWidgets);
+      await tester.enterText(find.byKey(const ValueKey('master-name')), 'Fixture New Buyer');
+      await tester.enterText(find.byKey(const ValueKey('master-code')), '');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tap(find.text('Save details'));
+      expect(find.text('Fixture New Buyer'), findsOneWidget);
+      await tester.runAsync(() async {
+        expect((await db.query('parties')).single['name'], 'Fixture New Buyer');
+        expect((await db.query('documents')).length, 1);
+      });
       await tap(find.byKey(const Key('trade-choose-product')));
       final search = find.byKey(const Key('trade-product-search'));
       await tester.enterText(search, '000123');
@@ -233,6 +247,8 @@ void main() {
                 .length,
             1);
         expect((await db.query('products')).single['qty'], 4);
+        final buyer=(await db.query('parties')).single;
+        expect((await db.query('documents',where:'kind=?',whereArgs:['sale'])).single['party_id'],buyer['id']);
       });
       expect(tester.takeException(), isNull);
     } finally {

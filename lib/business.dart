@@ -77,7 +77,7 @@ class _BusinessPageState extends State<BusinessPage> {
           scrollable:true,title:Text(sale?'Review sale':'Review purchase'),
           content:Column(mainAxisSize:MainAxisSize.min,crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text(draft.credit?'Credit transaction':'Cash transaction',style:const TextStyle(fontWeight:FontWeight.w700)),
-            Text(draft.party?['name']?.toString()??'No named party (cash)'),
+            Text(draft.party?['name']?.toString()??(sale?'Walk-in customer':'Unnamed cash supplier')),
             const Text('Posting date is recorded at confirmation.'),
             const Divider(),
             for(final l in draft.lines)Padding(padding:const EdgeInsets.symmetric(vertical:5),child:Row(crossAxisAlignment:CrossAxisAlignment.start,children:[
@@ -210,7 +210,7 @@ class _BusinessPageState extends State<BusinessPage> {
     try{
       final catalogue=await ProductCatalog(widget.db).load();
       if(!mounted)return;
-      final selected=await showDialog<int>(context:context,builder:(_)=>TradeProductPicker(products:catalogue,sale:sale));
+      final selected=await Navigator.of(context).push<int>(MaterialPageRoute(builder:(_)=>TradeProductPicker(products:catalogue,sale:sale)));
       if(selected==null||!mounted)return;
       final row=catalogue.firstWhere((p)=>p['id']==selected);
       setState((){products=catalogue;product=selected;});
@@ -220,6 +220,25 @@ class _BusinessPageState extends State<BusinessPage> {
     }catch(e){message('Product catalogue unavailable. Try again.');}
     finally{if(mounted)setState(()=>busy=false);}
   }
+  Future<void> addTradeParty() async {
+    if(busy||loading||loadFailed)return;
+    setState(()=>busy=true);
+    final contactKind=sale?'customer':'supplier';
+    int? createdId;
+    try{
+      final changed=await showMasterEditor(context,title:'New $contactKind',initialName:'',initialCode:'',
+        note:'Save contact details and select this $contactKind for the current draft. No transaction is posted.',
+        save:(name,phone,_)async{createdId=await MasterData(widget.db).addParty(contactKind,name,phone);});
+      if(changed!=true||!mounted||createdId==null)return;
+      final contacts=await widget.db.query('parties',where:'kind=?',whereArgs:[contactKind],orderBy:'name');
+      if(mounted){
+        if(!contacts.any((r)=>r['id']==createdId)){message('Contact saved. Reload to select it.');return;}
+        setState((){parties=contacts;party=createdId;});
+        message(sale?'Customer added and selected.':'Supplier added and selected.');
+      }
+    }catch(e){message(createdId!=null?'Contact saved. Reload to select it.':'Unable to add the contact. Try again.');}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
   Widget field(TextEditingController c,String label,{bool numeric=false})=>Padding(padding:const EdgeInsets.only(bottom:8),child:TextField(controller:c,enabled:!busy,keyboardType:numeric?const TextInputType.numberWithOptions(decimal:true):TextInputType.text,decoration:InputDecoration(labelText:label,border:const OutlineInputBorder())));
   String productName(int id)=>products.firstWhere((p)=>p['id']==id,orElse:()=>{'name':'Unknown'})['name'].toString();
   Widget tradeForm(BuildContext context){
@@ -227,10 +246,12 @@ class _BusinessPageState extends State<BusinessPage> {
     return Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
       NexaSectionCard(title:sale?'Customer & payment':'Supplier & payment',icon:Icons.people_outline,children:[
         DropdownButtonFormField<int>(
-          key:ValueKey("trade-party-${party??0}"),initialValue:party,isExpanded:true,
+          key:ValueKey("trade-party-${party??0}"),initialValue:party??0,isExpanded:true,
           decoration:InputDecoration(labelText:sale?'Customer (optional for cash)':'Supplier (optional for cash)'),
-          items:[const DropdownMenuItem<int>(value:null,child:Text('None')),for(final p in parties)DropdownMenuItem<int>(value:p['id'] as int,child:Text(p['name'].toString(),overflow:TextOverflow.ellipsis))],
-          onChanged:busy?null:(v)=>setState(()=>party=v)),
+          items:[DropdownMenuItem<int>(value:0,child:Text(sale?(credit?'Select customer':'Walk-in customer'):(credit?'Select supplier':'Unnamed cash supplier'))),for(final p in parties)DropdownMenuItem<int>(value:p['id'] as int,child:Text(p['name'].toString(),overflow:TextOverflow.ellipsis))],
+          onChanged:busy?null:(v)=>setState(()=>party=v==0?null:v)),
+        const SizedBox(height:8),
+        OutlinedButton.icon(key:const Key('trade-new-party'),onPressed:busy||loading||loadFailed?null:addTradeParty,icon:const Icon(Icons.person_add_alt_1_outlined),label:Text(sale?'New customer':'New supplier')),
         const SizedBox(height:9),
         Wrap(spacing:8,children:[
           ChoiceChip(key:const Key('payment-cash'),label:const Text('Cash'),selected:!credit,onSelected:busy?null:(_)=>setState(()=>credit=false)),

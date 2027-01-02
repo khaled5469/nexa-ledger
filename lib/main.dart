@@ -12,24 +12,15 @@ import 'master_data.dart';
 import 'workspace_ui.dart';
 import 'record_dates.dart';
 import 'report_data.dart';
+import 'database.dart';
+import 'agriculture_demo.dart';
+import 'agriculture_demo_save.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart' as p;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final db = await openDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'),
-    version: 10, onConfigure: (db) async { await db.execute('PRAGMA foreign_keys=ON'); }, onUpgrade: (db, old, next) async { if (old < 2) await migrateLedger(db); if(old < 3) await migrateCashOperations(db); if(old < 4) await migrateCashReversals(db); if(old < 5) await migrateStockCounts(db); if(old < 6) await migrateOpeningBalances(db); if(old < 7) await migrateSettlementReversals(db); if(old < 8) await migrateTradeReversals(db); if(old < 9) await migrateProductDetails(db); if(old < 10) await migrateProductDates(db); }, onCreate: (db, version) async {
-      await db.execute('CREATE TABLE company (id INTEGER PRIMARY KEY CHECK(id=1), name TEXT NOT NULL)');
-      await migrateLedger(db);
-      await migrateCashOperations(db);
-      await migrateCashReversals(db);
-      await migrateStockCounts(db);
-      await migrateOpeningBalances(db);
-      await migrateSettlementReversals(db);
-      await migrateTradeReversals(db);
-      await migrateProductDetails(db);
-      await migrateProductDates(db);
-    });
+  final db = await openNexaDatabase(p.join(await getDatabasesPath(), 'nexaledger.db'));
   runApp(NexaLedger(db: db));
 }
 
@@ -59,15 +50,20 @@ ThemeData nexaTheme(Brightness brightness){
   );
 }
 class NexaLedger extends StatefulWidget {
-  const NexaLedger({super.key, required this.db});
+  const NexaLedger({super.key, required this.db, this.demoFactory});
   final Database db;
+  final DatabaseFactory? demoFactory;
   @override State<NexaLedger> createState()=>_NexaLedgerState();
 }
 
 class _NexaLedgerState extends State<NexaLedger>{
   final lockRequest=ValueNotifier<int>(0);
   final navigatorKey=GlobalKey<NavigatorState>();
-  final homeKey=GlobalKey<_CompanyHomeState>();
+  var homeKey=GlobalKey<_CompanyHomeState>();
+  Database? demoDb;
+  final activeDemo=ValueNotifier<Database?>(null);
+  bool changingWorkspace=false;
+  bool get inDemo=>demoDb!=null;
   ThemeMode themeMode=ThemeMode.system;
   File? get themeFile=>p.isAbsolute(widget.db.path)?File(p.join(p.dirname(widget.db.path),'nexaledger-theme.txt')):null;
   @override void initState(){
@@ -87,21 +83,69 @@ class _NexaLedgerState extends State<NexaLedger>{
     navigator.popUntil((route)=>route.isFirst);
     if(home.mounted)await home.openWorkspace(destination);
   }
+  // Switch only from the company root. The real DB handle and device lock
+  // stay in place, and demo routes cannot ever use that DB.
+  Future<void> toggleDemo() async {
+    if(changingWorkspace||!mounted)return;
+    final oldDemo=demoDb;
+    final home=homeKey.currentState;
+    setState(()=>changingWorkspace=true);
+    Database? created;
+    try{
+      if(oldDemo==null)created=await openAgricultureDemo(factory:widget.demoFactory);
+      if(!mounted){await created?.close();return;}
+      navigatorKey.currentState?.popUntil((route)=>route.isFirst);
+      setState((){
+        homeKey=GlobalKey<_CompanyHomeState>();
+        demoDb=created;
+        changingWorkspace=false;
+      });
+      activeDemo.value=created;
+      if(oldDemo!=null){
+        // Let the old company view detach before closing its disposable DB.
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          try{await oldDemo.close();}catch(_){}
+        });
+      }
+    }catch(_){
+      if(mounted){
+        setState(()=>changingWorkspace=false);
+        if(home!=null&&home.mounted){
+          ScaffoldMessenger.of(home.context).showSnackBar(const SnackBar(content:Text('Could not open the demo. Your company data is unchanged.')));
+        }
+      }
+    }
+  }
   late final lockStore=LockStore(File(p.join(p.dirname(widget.db.path),'nexaledger-app-lock.json')));
-  @override void dispose(){lockRequest.dispose();super.dispose();}
+  @override void dispose(){lockRequest.dispose();activeDemo.dispose();demoDb?.close();super.dispose();}
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'NexaLedger', debugShowCheckedModeBanner: false,
     theme: nexaTheme(Brightness.light),
     darkTheme: nexaTheme(Brightness.dark),themeMode:themeMode,navigatorKey:navigatorKey,
-    builder: (context, child)=>NexaWorkspaceScope(navigate:workspaceNavigate,toggleTheme:toggleTheme,canNavigate:()=>homeKey.currentState?.company!=null,child:AppLock(store:lockStore,request:lockRequest,child:child!)),
-    home: CompanyHome(key:homeKey,db: widget.db,onLock:()=>lockRequest.value++),
+    builder: (context, child)=>NexaWorkspaceScope(navigate:workspaceNavigate,toggleTheme:toggleTheme,canNavigate:()=>!changingWorkspace&&homeKey.currentState?.company!=null,
+      child:AppLock(store:lockStore,request:lockRequest,child:Stack(fit:StackFit.expand,children:[
+        AbsorbPointer(absorbing:changingWorkspace,child:Column(children:[
+          if(inDemo)Material(color:const Color(0xffffdd9d),child:SafeArea(bottom:false,child:const SizedBox(width:double.infinity,child:Padding(
+            padding:EdgeInsets.symmetric(horizontal:12,vertical:5),
+            child:Text('DEMO • Fictional sample data',key:Key('agri-demo-banner'),textAlign:TextAlign.center,style:TextStyle(color:Color(0xff543100),fontWeight:FontWeight.w800,fontSize:12)))))),
+          Expanded(child:child!),
+        ])),
+        if(changingWorkspace)const Positioned.fill(child:Material(color:Color(0xeef1f6fb),child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          CircularProgressIndicator(),SizedBox(height:18),Padding(padding:EdgeInsets.symmetric(horizontal:18),child:Text('Preparing workspace…',textAlign:TextAlign.center,style:TextStyle(color:Color(0xff16324a)))),
+        ])))),
+      ]))),
+    home: ValueListenableBuilder<Database?>(valueListenable:activeDemo,builder:(context, demo, _) => CompanyHome(key:homeKey,db:demo??widget.db,onLock:demo!=null?null:()=>lockRequest.value++,
+      isDemo:demo!=null,onDemo:toggleDemo,demoFactory:widget.demoFactory)),
   );
 }
 
 class CompanyHome extends StatefulWidget {
-  const CompanyHome({super.key, required this.db, this.onLock});
+  const CompanyHome({super.key, required this.db, this.onLock, this.isDemo=false, this.onDemo,this.demoFactory});
   final VoidCallback? onLock;
+  final bool isDemo;
+  final Future<void> Function()? onDemo;
+  final DatabaseFactory? demoFactory;
   final Database db;
   @override
   State<CompanyHome> createState() => _CompanyHomeState();
@@ -135,7 +179,7 @@ class _CompanyHomeState extends State<CompanyHome> {
   }
   Future<void> editCompany() async {
     final expected=company;
-    if(expected==null||saving)return;
+    if(expected==null||saving||widget.isDemo)return;
     final changed=await showMasterEditor(context,title:'Edit company',initialName:expected,
       note:'The company name shown on future invoice previews will change. Posted transactions and balances are retained.',
       save:(name,_,__)=>MasterData(widget.db).renameCompany(expected,name));
@@ -157,12 +201,35 @@ class _CompanyHomeState extends State<CompanyHome> {
       openCash:()=>openPage(CashOperationsPage(ledger:Ledger(widget.db))),
       openOpening:()=>openPage(OpeningBalancePage(ledger:Ledger(widget.db))),
       openReports:openReports,openBackup:openBackup,
-      openSettings:()=>openPage(WorkspaceSettings(companyName:()=>company??'',onEdit:editCompany,onLock:widget.onLock,onBackup:openBackup))));
+      enableBackup:!widget.isDemo,
+      openSettings:()=>openPage(WorkspaceSettings(companyName:()=>company??'',onEdit:editCompany,onLock:widget.onLock,onBackup:openBackup,isDemo:widget.isDemo))));
   }
   Future<void> openBackup() async {
+    if(widget.isDemo)return; // Demo and real backups never mix.
     final restored=await Navigator.of(context).push<bool>(MaterialPageRoute<bool>(builder:(_)=>BackupPage(db:widget.db)));
     if(restored==true&&mounted)await load();
   }
+  Future<void> demoSwitch() async {
+    if(saving||loading||widget.onDemo==null)return;
+    if(widget.isDemo){
+      final confirmed=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
+        title:const Text('Exit agriculture demo?'),
+        content:const Text('Demo changes are discarded. The next demo starts fresh. Your real company and backups are unchanged.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(context,false),child:const Text('Stay in demo')),
+          FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('Exit demo'))],
+      ));
+      if(confirmed!=true||!mounted)return;
+    }
+    await widget.onDemo!();
+  }
+  Widget demoEntry()=>NexaSectionCard(title:widget.isDemo?'Practice workspace':'Try a sample company',icon:Icons.agriculture_outlined,children:[
+    Text(widget.isDemo
+      ?'Five years of fictional Malaysian agriculture trading history. You can practice any operation; changes are discarded on exit unless you export a demo save file. Real-company backup and restore are unavailable here.'
+      :'Explore a fictional Malaysian agriculture supply shop with five years of sample sales, purchases, stock and accounting history. Your company data is kept separate.'),
+    if(widget.isDemo)OutlinedButton.icon(key:const Key('agri-demo-save'),onPressed:()=>openPage(AgricultureDemoSavePage(db:widget.db,factory:widget.demoFactory)),icon:const Icon(Icons.save_alt),label:const Text('Demo save file')),
+    OutlinedButton(key:const Key('agri-demo-toggle'),onPressed:saving?null:demoSwitch,
+      child:Text(widget.isDemo?'Exit agriculture demo':'Open agriculture demo')),
+  ]);
   Widget _quick(BuildContext context,IconData icon,String name,VoidCallback action)=>OutlinedButton(
     onPressed:action,style:OutlinedButton.styleFrom(padding:const EdgeInsets.symmetric(vertical:12,horizontal:3)),
     child:Column(mainAxisSize:MainAxisSize.min,children:[Icon(icon,size:21),const SizedBox(height:6),Text(name,textAlign:TextAlign.center,style:const TextStyle(fontSize:11,fontWeight:FontWeight.w700))]));
@@ -184,12 +251,15 @@ class _CompanyHomeState extends State<CompanyHome> {
           const SizedBox(height: 16),
           FilledButton(onPressed: saving ? null : save, child: const Text('Save company')),
           OutlinedButton(onPressed:saving?null:openBackup,child:const Text('Restore an existing backup')),
+          if(widget.onDemo!=null)...[const SizedBox(height:16),demoEntry()],
         ] else ...[
-          Row(children:[Expanded(child:Text(company!, style: Theme.of(context).textTheme.headlineMedium)),IconButton(key:const Key('edit-company'),tooltip:'Edit company',onPressed:editCompany,icon:const Icon(Icons.edit_outlined))]),
+          Row(children:[Expanded(child:Text(company!, style: Theme.of(context).textTheme.headlineMedium)),if(!widget.isDemo)IconButton(key:const Key('edit-company'),tooltip:'Edit company',onPressed:editCompany,icon:const Icon(Icons.edit_outlined))]),
           Text('Malaysia · MYR',style:Theme.of(context).textTheme.bodySmall),
           const SizedBox(height:5),Text(recordDate(DateTime.now().toIso8601String()).split(' ').first,style:Theme.of(context).textTheme.labelSmall),
           const SizedBox(height: 16),
           Text('Development preview — use sample data only.',style:Theme.of(context).textTheme.labelSmall?.copyWith(color:Theme.of(context).colorScheme.onSurfaceVariant)),
+          if(widget.onDemo!=null&&widget.isDemo)...[demoEntry(),const SizedBox(height:12)],
+          if(widget.onDemo!=null&&!widget.isDemo)Padding(padding:const EdgeInsets.only(top:5,bottom:8),child:OutlinedButton.icon(key:const Key('agri-demo-toggle'),onPressed:saving?null:demoSwitch,icon:const Icon(Icons.agriculture_outlined),label:const Text('Open agriculture demo'))),
           if(dashboard!=null) DashboardOverview(snapshot:dashboard!,onRefresh:refreshDashboard,onInventory:()=>openModule('Inventory'),onReports:openReports,onRecent:(sale)=>openModule(sale?'Sales':'Purchases'),quickActions:Row(children:[
             Expanded(child:_quick(context,Icons.point_of_sale,'Point of sale',()=>openModule('Point of Sale'))),
             const SizedBox(width:6),Expanded(child:_quick(context,Icons.shopping_bag_outlined,'Purchases',()=>openModule('Purchases'))),
@@ -210,7 +280,7 @@ class _CompanyHomeState extends State<CompanyHome> {
             ListTile(leading:const Icon(Icons.account_balance_wallet_outlined),title:const Text('Cash operations'),subtitle:const Text('Capital, expenses and drawings'),onTap:()=>openPage(CashOperationsPage(ledger:Ledger(widget.db)))),
             ListTile(leading:const Icon(Icons.analytics_outlined),title:const Text('Accounting'),subtitle:const Text('Posted ledger balances'),onTap:()=>openModule('Accounting')),
             ListTile(leading:const Icon(Icons.playlist_add_check),title:const Text('Opening balances'),subtitle:const Text('One-time setup before first posting'),onTap:()=>openPage(OpeningBalancePage(ledger:Ledger(widget.db)))),
-            ListTile(leading:const Icon(Icons.backup_outlined),title:const Text('Backup & restore'),onTap:openBackup),
+            if(!widget.isDemo)ListTile(leading:const Icon(Icons.backup_outlined),title:const Text('Backup & restore'),onTap:openBackup),
           ])),
         ],
       ],
@@ -220,11 +290,12 @@ class _CompanyHomeState extends State<CompanyHome> {
 
 
 class WorkspaceHub extends StatelessWidget{
-  const WorkspaceHub({super.key,required this.db,required this.section,required this.openModule,required this.openCash,required this.openOpening,required this.openReports,required this.openBackup,required this.openSettings});
+  const WorkspaceHub({super.key,required this.db,required this.section,required this.openModule,required this.openCash,required this.openOpening,required this.openReports,required this.openBackup,required this.openSettings,this.enableBackup=true});
   final Database db;
   final WorkspaceSection section;
   final Future<void> Function(String) openModule;
   final Future<void> Function() openCash,openOpening,openReports,openBackup,openSettings;
+  final bool enableBackup;
   @override
   Widget build(BuildContext context){
     final finance=section==WorkspaceSection.finance;
@@ -261,17 +332,18 @@ class WorkspaceHub extends StatelessWidget{
           item(Icons.playlist_add_check,'Opening balances','One-time starting position',openOpening),
         ]),
         NexaSectionCard(title:'Local workspace',children:[
-          item(Icons.backup_outlined,'Backup & restore','Private database snapshots',openBackup),
+          if(enableBackup)item(Icons.backup_outlined,'Backup & restore','Private database snapshots',openBackup),
           item(Icons.settings_outlined,'Settings','Company, appearance and app lock',openSettings),
         ])
       ]));
   }
 }
 class WorkspaceSettings extends StatefulWidget{
-  const WorkspaceSettings({super.key,required this.companyName,required this.onEdit,this.onLock,required this.onBackup});
+  const WorkspaceSettings({super.key,required this.companyName,required this.onEdit,this.onLock,required this.onBackup,this.isDemo=false});
   final String Function() companyName;
   final Future<void> Function() onEdit,onBackup;
   final VoidCallback? onLock;
+  final bool isDemo;
   @override State<WorkspaceSettings> createState()=>_WorkspaceSettingsState();
 }
 class _WorkspaceSettingsState extends State<WorkspaceSettings>{
@@ -279,11 +351,11 @@ class _WorkspaceSettingsState extends State<WorkspaceSettings>{
   body:ListView(padding:nexaPagePadding(context),children:[
     const NexaPageIntro(kicker:'Workspace / preferences',title:'Settings',subtitle:'Private, offline-first business workspace.'),
     NexaSectionCard(title:'Workspace',children:[
-      ListTile(leading:const Icon(Icons.edit_outlined),title:const Text('Company profile'),subtitle:Text(widget.companyName()),trailing:const Icon(Icons.chevron_right),onTap:()async{await widget.onEdit();if(mounted)setState((){});}),
+      ListTile(leading:const Icon(Icons.edit_outlined),title:const Text('Company profile'),subtitle:Text(widget.companyName()),trailing:widget.isDemo?null:const Icon(Icons.chevron_right),onTap:widget.isDemo?null:()async{await widget.onEdit();if(mounted)setState((){});}),
       ListTile(leading:const Icon(Icons.dark_mode_outlined),title:const Text('Appearance'),subtitle:Text(Theme.of(context).brightness==Brightness.dark?'Dark · switch to light':'Light · switch to dark'),trailing:const Icon(Icons.chevron_right),onTap:NexaWorkspaceScope.maybeOf(context)?.toggleTheme),
       if(widget.onLock!=null)ListTile(leading:const Icon(Icons.lock_outline),title:const Text('App lock'),subtitle:const Text('Optional local passphrase'),trailing:const Icon(Icons.chevron_right),onTap:widget.onLock),
       ListTile(leading:const Icon(Icons.backup_outlined),title:const Text('Backup & restore'),subtitle:const Text('Local database snapshots'),trailing:const Icon(Icons.chevron_right),onTap:()async{await widget.onBackup();if(mounted)setState((){});}),
     ]),
-    const Text('No cloud account required. Backups are not encrypted. Keep copies in trusted storage.'),
+    Text(widget.isDemo?'This is an isolated, temporary sample workspace. Your real company is unchanged.':'No cloud account required. Backups are not encrypted. Keep copies in trusted storage.'),
   ]));
 }

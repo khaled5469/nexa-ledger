@@ -6,6 +6,7 @@ import 'workspace_ui.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'agriculture_demo.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
@@ -133,7 +134,8 @@ Future<InvoiceSnapshot> _loadTradeReview(
       final companies =
           await tx.query('company', columns: ['name'], where: 'id=1');
       if (companies.length != 1) throw StateError('Set up your company first.');
-      final company = _invoiceText(companies.single['name'], 'Company name');
+      final companyName = _invoiceText(companies.single['name'], 'Company name');
+      final company = isAgricultureDemo(db) ? 'DEMO - $companyName' : companyName;
       var customer = sale ? 'Cash customer' : 'Unnamed cash supplier';
       if (doc['party_id'] != null) {
         final parties = await tx.query(
