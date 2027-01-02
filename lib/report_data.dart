@@ -1,7 +1,6 @@
 import 'package:sqflite/sqflite.dart';
 
 import 'custom_accounts.dart';
-import 'manual_journal.dart';
 
 /// Calendar boundaries use local calendar dates, not a fixed 24-hour duration.
 class ReportRange {
@@ -139,7 +138,7 @@ Future<ReportSnapshot> readReport(
           debit = row['debit'] as int,
           credit = row['credit'] as int;
       if (period.customCodes.contains(account) &&
-          !manualJournalKinds.contains(row['kind']))
+          !customExpensePostingKinds.contains(row['kind']))
         throw const FormatException(
           'Custom expense posting has unsupported document type.',
         );

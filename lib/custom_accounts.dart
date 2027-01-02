@@ -5,6 +5,7 @@ import 'ledger.dart';
 const customExpenseFirst = 6001;
 const customExpenseLast = 6099;
 const customExpenseGroup = 'expense';
+const customExpensePostingKinds={'manual_journal','manual_journal_reversal','expense','cash_reversal'};
 const customExpenseColumns = [
   'id',
   'name',

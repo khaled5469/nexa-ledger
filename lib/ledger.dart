@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+import 'custom_accounts.dart';
 
 int parseMoney(String value) {
   final m = RegExp(r'^([0-9]{1,9})(?:\.([0-9]{1,2}))?$').firstMatch(value.trim());
@@ -201,6 +202,45 @@ bool exactJournal(List<Map<String,Object?>> rows,Map<String,BigInt> expected){
   return true;
 }
 bool validStock(BigInt qty,BigInt value)=>qty>=BigInt.zero&&qty<=BigInt.from(100000000)&&value>=BigInt.zero&&value<=BigInt.from(9000000000000000)&&(qty!=BigInt.zero||value==BigInt.zero);
+
+/// All legitimate cash operations contain one debit and one credit, each
+/// exactly equal to the document amount. Only an expense may use a defined
+/// custom expense code (archived codes are valid for historical reversal).
+(String,String) cashPostingAccounts(Map<String,Object?> doc,List<Map<String,Object?>> rows,Set<String> customCodes){
+  final amount=doc['total'];
+  if(amount is! int||amount<=0||rows.length!=2||doc['party_id']!=null||doc['credit']!=0)throw StateError('Original cash journal does not reconcile.');
+  final debitRows=rows.where((r)=>r['debit']==amount&&r['credit']==0).toList(),creditRows=rows.where((r)=>r['credit']==amount&&r['debit']==0).toList();
+  if(debitRows.length!=1||creditRows.length!=1)throw StateError('Original cash journal does not reconcile.');
+  final debit=debitRows.single['account'],credit=creditRows.single['account'];
+  if(debit is! String||credit is! String)throw StateError('Invalid cash journal accounts.');
+  final valid=switch(doc['kind']){
+    'capital'=>debit=='1000'&&credit=='3000',
+    'drawing'=>debit=='3100'&&credit=='1000',
+    'expense'=>credit=='1000'&&(debit=='6000'||customCodes.contains(debit)&&amount<=999999999),
+    _=>false,
+  };
+  if(!valid)throw StateError('Cash journal uses an unsupported account.');
+  return (debit,credit);
+}
+
+class CashPostingReview {
+  CashPostingReview._(this._ledger,this.operation,this.amount,this.memo,this.expenseAccount,this._custom,this.date,this._company,this._latest);
+  final Ledger _ledger;
+  final CashOperation operation;
+  final int amount;
+  final String memo,expenseAccount;
+  final CustomExpenseAccount? _custom;
+  final Map<String,Object?> _company;
+  final List<Map<String,Object?>> _latest;
+  final DateTime date;
+  String get expenseName=>_custom?.name??'General operating expenses';
+  bool _attempted=false;
+  Future<int> post()async{
+    if(_attempted)throw StateError('Review already used.');
+    _attempted=true;
+    return _ledger._postCash(operation:operation,amount:amount,memo:memo,expenseAccount:expenseAccount,expectedCustom:_custom,reviewed:true,date:date,reviewedCompany:_company,reviewedLatest:_latest);
+  }
+}
 
 class Ledger {
   Ledger(this.db);
@@ -467,28 +507,53 @@ class Ledger {
       return id;
     });
   }
-  Future<int> recordCash({required CashOperation operation, required int amount, required String memo}) async {
-    final note = memo.trim();
-    if (amount <= 0 || amount > 999999999 || note.isEmpty || note.length > 250) {
-      throw ArgumentError('Enter a positive amount and a description (1–250 characters)');
-    }
-    final (kind, debit, credit) = switch (operation) {
-      CashOperation.ownerContribution => ('capital', '1000', '3000'),
-      CashOperation.ownerWithdrawal => ('drawing', '3100', '1000'),
-      CashOperation.expense => ('expense', '6000', '1000'),
-    };
-    return db.transaction((tx) async {
-      final id = await tx.insert('documents', {
-        'kind': kind, 'created': DateTime.now().toUtc().toIso8601String(),
-        'total': amount, 'credit': 0, 'memo': note,
-      });
-      await tx.insert('journal', {'document_id':id,'account':debit,'debit':amount,'credit':0});
-      await tx.insert('journal', {'document_id':id,'account':credit,'debit':0,'credit':amount});
+  Future<List<CustomExpenseAccount>> activeCashExpenses() async => db.transaction((tx)async=>(await readCustomExpenses(tx)).where((a)=>!a.archived).toList(growable:false),exclusive:false);
+  static String _cashNote(int amount,String memo){
+    final note=memo.trim();
+    if(amount<=0||amount>999999999||note.isEmpty||note.length>250)throw ArgumentError('Enter a positive amount and a description (1–250 characters)');
+    return note;
+  }
+  static Future<CustomExpenseAccount?> _activeExpense(DatabaseExecutor tx,CashOperation operation,String code)async{
+    if(code=='6000')return null;
+    if(operation!=CashOperation.expense)throw ArgumentError('Only operating expenses can use a custom expense account.');
+    final custom=(await readCustomExpenses(tx)).where((a)=>a.code==code&&!a.archived).toList();
+    if(custom.length!=1)throw StateError('Expense account is archived or unavailable.');
+    return custom.single;
+  }
+  Future<CashPostingReview> reviewCash({required CashOperation operation,required int amount,required String memo,String expenseAccount='6000',CustomExpenseAccount? expectedExpense})async{
+    final note=_cashNote(amount,memo),date=DateTime.now().toUtc();
+    return db.transaction((tx)async{
+      final company=await tx.query('company',limit:2),latest=await tx.query('documents',orderBy:'id DESC',limit:1);
+      if(company.length!=1)throw StateError('Set up a company first.');
+      final custom=await _activeExpense(tx,operation,expenseAccount);
+      if(expectedExpense!=null&&(custom==null||!sameCustomExpenses([custom],[expectedExpense])))throw StateError('Expense selected in the form changed. Review again.');
+      return CashPostingReview._(this,operation,amount,note,expenseAccount,custom,date,company.single,latest);
+    },exclusive:false);
+  }
+  Future<int> recordCash({required CashOperation operation,required int amount,required String memo,String expenseAccount='6000'})=>_postCash(operation:operation,amount:amount,memo:memo,expenseAccount:expenseAccount,date:DateTime.now().toUtc());
+  Future<int> _postCash({required CashOperation operation,required int amount,required String memo,required String expenseAccount,required DateTime date,CustomExpenseAccount? expectedCustom,bool reviewed=false,Map<String,Object?>? reviewedCompany,List<Map<String,Object?>>? reviewedLatest})async{
+    final note=_cashNote(amount,memo);
+    return db.transaction((tx)async{
+      final custom=await _activeExpense(tx,operation,expenseAccount);
+      if(reviewed){
+        bool same(Map<String,Object?> a,Map<String,Object?> b)=>a.length==b.length&&a.entries.every((e)=>b.containsKey(e.key)&&b[e.key]==e.value);
+        final company=await tx.query('company',limit:2),latest=await tx.query('documents',orderBy:'id DESC',limit:1);
+        if(company.length!=1||reviewedCompany==null||reviewedLatest==null||!same(company.single,reviewedCompany)||latest.length!=reviewedLatest.length||latest.isNotEmpty&&!same(latest.single,reviewedLatest.single))throw StateError('Company or posting history changed. Review again.');
+      }
+      if(reviewed&&(custom!=null||expectedCustom!=null)&&(custom==null||expectedCustom==null||!sameCustomExpenses([custom],[expectedCustom])))throw StateError('Expense account changed. Review again.');
+      final (kind,debit,credit)=switch(operation){
+        CashOperation.ownerContribution=>('capital','1000','3000'),
+        CashOperation.ownerWithdrawal=>('drawing','3100','1000'),
+        CashOperation.expense=>('expense',expenseAccount,'1000'),
+      };
+      final id=await tx.insert('documents',{'kind':kind,'created':date.toUtc().toIso8601String(),'total':amount,'credit':0,'memo':note});
+      await tx.insert('journal',{'document_id':id,'account':debit,'debit':amount,'credit':0});
+      await tx.insert('journal',{'document_id':id,'account':credit,'debit':0,'credit':amount});
       return id;
     });
   }
-  Future<int> reverseCash({required int originalId, required String reason}) async {
-    final note=reason.trim();
+  Future<int> reverseCash({required int originalId,required String reason,Map<String,Object?>? expectedOriginal}) async {
+    final note=reason.trim(),review=expectedOriginal==null?null:Map<String,Object?>.unmodifiable(expectedOriginal);
     if(originalId<=0||note.isEmpty||note.length>250)throw ArgumentError('A correction reason is required (1–250 characters)');
     return db.transaction((tx)async{
       final originals=await tx.query('documents',where:"id=? AND kind IN ('capital','drawing','expense')",whereArgs:[originalId]);
@@ -496,16 +561,13 @@ class Ledger {
       if((await tx.query('cash_reversals',where:'original_id=?',whereArgs:[originalId])).isNotEmpty)throw StateError('Movement already reversed');
       final original=originals.single,amount=original['total'] as int;
       final entries=await tx.query('journal',where:'document_id=?',whereArgs:[originalId]);
-      final (debit,credit)=switch(original['kind']){
-        'capital'=>('1000','3000'),'drawing'=>('3100','1000'),'expense'=>('6000','1000'),_=>throw StateError('Unknown movement')};
-      if(amount<=0||entries.length!=2||
-        !entries.any((r)=>r['account']==debit&&r['debit']==amount&&r['credit']==0)||
-        !entries.any((r)=>r['account']==credit&&r['credit']==amount&&r['debit']==0))throw StateError('Original journal does not reconcile');
+      final custom=await readCustomExpenses(tx);
+      final (debit,credit)=cashPostingAccounts(original,entries,{for(final a in custom)a.code});
+      if(review!=null&&(['id','kind','created','memo','total'].any((key)=>review[key]!=original[key])||original['kind']=='expense'&&(review['expense_account']!=debit||review['expense_name']!=(debit=='6000'?'General operating expenses':custom.singleWhere((a)=>a.code==debit).name))))throw StateError('Original movement changed. Review again.');
       final reversalId=await tx.insert('documents',{'kind':'cash_reversal','created':DateTime.now().toUtc().toIso8601String(),'total':amount,'credit':0,'memo':note});
       await tx.insert('cash_reversals',{'id':reversalId,'original_id':originalId});
-      for(final entry in entries){
-        await tx.insert('journal',{'document_id':reversalId,'account':entry['account'],'debit':entry['credit'],'credit':entry['debit']});
-      }
+      await tx.insert('journal',{'document_id':reversalId,'account':debit,'debit':0,'credit':amount});
+      await tx.insert('journal',{'document_id':reversalId,'account':credit,'debit':amount,'credit':0});
       return reversalId;
     });
   }
@@ -528,16 +590,23 @@ class Ledger {
     });
   }
   Future<List<Map<String,Object?>>> stockCounts(int productId)=>db.rawQuery('SELECT s.*,d.created,d.memo FROM stock_counts s JOIN documents d ON d.id=s.id WHERE s.product_id=? ORDER BY s.id DESC',[productId]);
-  Future<List<Map<String,Object?>>> cashOperations() => db.rawQuery("""
-    SELECT d.*, reversal.original_id AS reverses_id, corrected.id AS reversed_by,
-      original.kind AS original_kind
-    FROM documents d
-    LEFT JOIN cash_reversals reversal ON reversal.id=d.id
-    LEFT JOIN cash_reversals corrected ON corrected.original_id=d.id
-    LEFT JOIN documents original ON original.id=reversal.original_id
-    WHERE d.kind IN ('capital','drawing','expense','cash_reversal')
-    ORDER BY d.id DESC
-  """);
+  Future<List<Map<String,Object?>>> cashOperations()=>db.transaction((tx)async{
+    final names=chartNames(await readCustomExpenses(tx));
+    final rows=await tx.rawQuery("""
+      SELECT d.*, reversal.original_id AS reverses_id, corrected.id AS reversed_by,
+      original.kind AS original_kind,original.created AS original_date,correction.created AS reversal_date,
+      CASE WHEN d.kind='expense' OR original.kind='expense' THEN
+      (SELECT j.account FROM journal j WHERE j.document_id=COALESCE(reversal.original_id,d.id) AND j.debit>0 LIMIT 1) END AS expense_account
+      FROM documents d
+      LEFT JOIN cash_reversals reversal ON reversal.id=d.id
+      LEFT JOIN cash_reversals corrected ON corrected.original_id=d.id
+      LEFT JOIN documents original ON original.id=reversal.original_id
+      LEFT JOIN documents correction ON correction.id=corrected.id
+      WHERE d.kind IN ('capital','drawing','expense','cash_reversal')
+      ORDER BY julianday(d.created) DESC,d.id DESC
+    """);
+    return [for(final r in rows){...r,'expense_name':r['expense_account']=='6000'?'General operating expenses':names[r['expense_account']]}];
+  },exclusive:false);
   Future<List<Map<String,Object?>>> partySummaries(bool customer)=>db.transaction((tx) async {
     final parties=await tx.query('parties',where:'kind=?',whereArgs:[customer?'customer':'supplier'],orderBy:'name,id');
     final documents=await tx.rawQuery("SELECT d.party_id,d.kind,d.total,d.credit,d.created FROM documents d JOIN parties p ON p.id=d.party_id WHERE p.kind=? ORDER BY d.id",[customer?'customer':'supplier']);

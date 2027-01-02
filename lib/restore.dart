@@ -266,11 +266,13 @@ class RestoreSnapshot {
         (valueByProduct[product['id']]??BigInt.zero)!=BigInt.from(product['stock_value'] as int))fail();
     }
     // Each document must have precisely the same net accounts as the posting rules.
-    final manualRows=<Object?,List<ManualJournalLine>>{};
+    final manualRows=<Object?,List<ManualJournalLine>>{},cashRows=<Object?,List<Map<String,Object?>>>{};
+    final customCodes={for(final a in custom)a.code};
     final journals=<Object?,Map<String,BigInt>>{},settlementJournalRows=<Object?,int>{},tradeJournalRows=<Object?,List<Map<String,Object?>>>{};
     for(final r in tables['journal']!){
       if(!docs.containsKey(r['document_id'])||!natural(r['debit'])||!natural(r['credit'])||(r['debit']!=0&&r['credit']!=0)||(r['debit']==0&&r['credit']==0)||!text(r['account'],max:10))fail();
       final doc=docs[r['document_id']]!,kind=doc['kind'];
+      if(['capital','drawing','expense','cash_reversal'].contains(kind))cashRows.putIfAbsent(r['document_id'],()=>[]).add(r);
       if(manualJournalKinds.contains(kind))manualRows.putIfAbsent(r['document_id'],()=>[]).add(ManualJournalLine.read(r));
       if(tradeById.containsKey(r['document_id'])||tradeCorrected.contains(r['document_id']))tradeJournalRows.putIfAbsent(r['document_id'],()=>[]).add(r);
       if(kind=='receipt'||kind=='payment'||settlementReversalKinds.contains(kind)){
@@ -309,23 +311,24 @@ class RestoreSnapshot {
         case 'payment': e('2000',n);e('1000',-n);break;
         case 'receipt_reversal': e('1100',n);e('1000',-n);break;
         case 'payment_reversal': e('1000',n);e('2000',-n);break;
-        case 'capital': case 'opening_cash': e('1000',n);e('3000',-n);break;
+        case 'opening_cash': e('1000',n);e('3000',-n);break;
         case 'opening_receivable': e('1100',n);e('3000',-n);break;
         case 'opening_payable': e('3000',n);e('2000',-n);break;
         case 'opening_inventory': e('1200',n);e('3000',-n);break;
-        case 'drawing': e('3100',n);e('1000',-n);break;
-        case 'expense': e('6000',n);e('1000',-n);break;
+        case 'capital': case 'drawing': case 'expense':
+          try{final (debit,credit)=cashPostingAccounts(r,cashRows[key]??[],customCodes);e(debit,n);e(credit,-n);}catch(_){fail();}
+          break;
         case 'stock_count':
           final count=countById[key]!;
           final delta=BigInt.from(count['after_value'] as int)-BigInt.from(count['before_value'] as int);
           e('1200',delta);e('6100',-delta);break;
         case 'cash_reversal':
           final original=reversalById[key]!;
-          switch(original['kind']){
-            case 'capital': e('3000',n);e('1000',-n);break;
-            case 'drawing': e('1000',n);e('3100',-n);break;
-            case 'expense': e('1000',n);e('6000',-n);break;
-          }
+          try{
+            final (debit,credit)=cashPostingAccounts(original,cashRows[original['id']]??[],customCodes);
+            e(credit,n);e(debit,-n);
+            if(!exactJournal(cashRows[key]??[],expected))fail();
+          }catch(_){fail();}
           break;
       }
       if((r['kind']=='receipt'||r['kind']=='payment'||settlementReversalKinds.contains(r['kind']))&&settlementJournalRows[key]!=2)fail();

@@ -2,7 +2,6 @@ import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
 import 'custom_accounts.dart';
-import 'manual_journal.dart';
 import 'report_data.dart';
 
 /// General-ledger views are projections of immutable posted journal entries.
@@ -126,7 +125,7 @@ Future<LedgerAccountOverview> loadLedgerAccountOverview(Database db) =>
           cursor = r['id'] as int;
           final line = _line(r, names), date = _postingDate(r['created']);
           if (customByCode.containsKey(line.account) &&
-              !manualJournalKinds.contains(r['kind']))
+              !customExpensePostingKinds.contains(r['kind']))
             throw const FormatException(
               'Custom expense posting has unsupported document type.',
             );
@@ -222,7 +221,7 @@ Future<AccountHistory> loadAccountHistory(
             date = _postingDate(r['created']),
             d = BigInt.from(line.debit),
             c = BigInt.from(line.credit);
-        if (expense != null && !manualJournalKinds.contains(r['kind']))
+        if (expense != null && !customExpensePostingKinds.contains(r['kind']))
           throw const FormatException(
             'Custom expense posting has unsupported document type.',
           );
@@ -320,20 +319,26 @@ Future<JournalDocument> loadJournalDocument(
       );
       final custom = await readCustomExpenses(tx), names = chartNames(custom);
       final lines = rows.map((r) => _line(r, names)).toList(growable: false);
-      if (!manualJournalKinds.contains(doc['kind']) &&
+      if (!customExpensePostingKinds.contains(doc['kind']) &&
           lines.any((l) => !accounts.containsKey(l.account)))
         throw const FormatException(
           'Custom expense posting has unsupported document type.',
         );
       DateTime? reversedByDate, originalDate;
-      if (doc['kind'] == 'manual_journal' ||
-          doc['kind'] == 'manual_journal_reversal') {
+      final manual = doc['kind'] == 'manual_journal' ||
+          doc['kind'] == 'manual_journal_reversal';
+      final cash = const ['capital', 'drawing', 'expense', 'cash_reversal']
+          .contains(doc['kind']);
+      if (manual || cash) {
+        final reversalTable =
+            manual ? 'manual_journal_reversals' : 'cash_reversals';
         final links = await tx.rawQuery(
-          'SELECT o.created AS original_date,r.created AS reversal_date FROM manual_journal_reversals m JOIN documents o ON o.id=m.original_id JOIN documents r ON r.id=m.id WHERE m.original_id=? OR m.id=?',
+          'SELECT o.created AS original_date,r.created AS reversal_date FROM $reversalTable m JOIN documents o ON o.id=m.original_id JOIN documents r ON r.id=m.id WHERE m.original_id=? OR m.id=?',
           [id, id],
         );
         if (links.isNotEmpty) {
-          if (doc['kind'] == 'manual_journal')
+          if (doc['kind'] != 'manual_journal_reversal' &&
+              doc['kind'] != 'cash_reversal')
             reversedByDate = _postingDate(links.single['reversal_date']);
           else
             originalDate = _postingDate(links.single['original_date']);
