@@ -1,0 +1,24 @@
+name: Publish verified NexaLedger APK
+on:
+  push:
+    branches: [apk-release-build35]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '66efec35bd0b327ee340cab4c9dd9e4a976d817fc7a09b2bac003825c95275ff  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'c9e988913dd42c5ea42f1d7f9ed295dcf1c212ccbb0d4737f237abcead012fad  NexaLedger.apk' | sha256sum -c -
+          gh release create development-35 NexaLedger.apk -R "$GH_REPO" --target 51a314bd6c01ccf58ac8820ef9123af2010c2f2e --title 'NexaLedger development build 35 (0.1.15)' --notes 'Approved icon-matched blue floating navigation, full app UI refresh, local dark mode, searchable catalog, safe sale/purchase review and exact backend safeguards. 74 tests passed twice. Development preview: export backup before updating; actual phone install not verified.' --latest
