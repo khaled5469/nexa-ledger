@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:share_plus/share_plus.dart';
+import 'ios_share_origin.dart';
 import 'package:flutter/material.dart';
 import 'workspace_ui.dart';
 import 'package:path/path.dart' as p;
@@ -61,7 +62,7 @@ class _BackupPageState extends State<BackupPage>{
   Future<void> export() async {
     final path=snapshotPath;
     if(path==null||busy)return;
-    try {await Share.shareXFiles([XFile(path)],subject:'NexaLedger database backup');}
+    try {await Share.shareXFiles([XFile(path)],subject:'NexaLedger database backup',sharePositionOrigin:nexaShareOrigin(context));}
     catch(_){if(mounted)setState(()=>result='Export failed. Try saving the backup to trusted storage.');}
   }
   Future<void> backup() async {

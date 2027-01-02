@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import 'ios_share_origin.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'agriculture_demo.dart';
@@ -120,7 +121,8 @@ class _AgricultureDemoSavePageState extends State<AgricultureDemoSavePage> {
       if (!mounted) return;
       await Share.shareXFiles(
           [XFile(file.path, mimeType: 'application/octet-stream')],
-          subject: 'Sri Lenggeng — fictional agriculture demo save');
+          subject: 'Sri Lenggeng — fictional agriculture demo save',
+          sharePositionOrigin: nexaShareOrigin(context));
       if (mounted)
         setState(() => message =
             'Demo save verified. Keep the file if you want to resume your practice session.');

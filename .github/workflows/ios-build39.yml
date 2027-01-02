@@ -1,0 +1,88 @@
+name: NexaLedger Build39 one-off iOS (unsigned)
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-build39]
+permissions:
+  contents: read
+jobs:
+  build-ios:
+    if: github.ref == 'refs/heads/ios-build39'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify frozen Build39 base
+        run: |
+          git merge-base --is-ancestor c44c37a032059f63b5722d676c185f8318163f30 HEAD
+          git diff --exit-code c44c37a032059f63b5722d676c185f8318163f30 -- pubspec.yaml pubspec.lock lib/database.dart lib/ledger.dart lib/main.dart .github/workflows/android.yml
+          grep -Fx 'version: 0.1.19+20' pubspec.yaml
+          xcodebuild -version
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.4'
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-fatal-infos lib
+      - run: flutter test
+      - name: Build iOS simulator app
+        run: flutter build ios --debug --simulator --no-codesign
+      - name: Launch on an iPhone simulator and verify local SQLite setup
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ios-artifacts
+          simulator=$(xcrun simctl list devices available --json | python3 -c 'import json,sys; data=json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime, devices in sorted(data.items(),reverse=True) if "iOS" in runtime for device in devices if device["name"].startswith("iPhone") and device.get("isAvailable")))')
+          xcrun simctl boot "$simulator"
+          xcrun simctl bootstatus "$simulator" -b
+          app=build/ios/iphonesimulator/Runner.app
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.nexaledger.nexaledger
+          /usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist" | grep -Fx 20
+          xcrun simctl install "$simulator" "$app"
+          launch=$(xcrun simctl launch "$simulator" com.nexaledger.nexaledger)
+          echo "$launch"
+          pid=$(echo "$launch" | awk '/com.nexaledger.nexaledger:/ {print $NF}')
+          test -n "$pid"
+          data=$(xcrun simctl get_app_container "$simulator" com.nexaledger.nexaledger data)
+          db="$data/Documents/nexaledger.db"
+          for i in $(seq 1 30); do
+            kill -0 "$pid"
+            if [ -f "$db" ] && [ "$(sqlite3 -readonly "$db" 'PRAGMA user_version;' 2>/dev/null || true)" = 11 ]; then
+              break
+            fi
+            sleep 1
+          done
+          test -f "$db"
+          test "$(sqlite3 -readonly "$db" 'PRAGMA user_version;')" = 11
+          test "$(sqlite3 -readonly "$db" 'PRAGMA quick_check;')" = ok
+          test "$(sqlite3 -readonly "$db" 'SELECT count(*) FROM company;')" = 0
+          sleep 3
+          kill -0 "$pid"
+          xcrun simctl io "$simulator" screenshot ios-artifacts/NexaLedger-Build39-simulator-launch.png
+          ditto -c -k --sequesterRsrc --keepParent "$app" ios-artifacts/NexaLedger-Build39-Mac-iOS-Simulator-ONLY.zip
+          xcrun simctl shutdown "$simulator"
+      - name: Build unsigned iPhone device application
+        run: flutter build ios --release --no-codesign
+      - name: Package unsigned device IPA (not installable without Apple signing)
+        run: |
+          set -euo pipefail
+          app=build/ios/iphoneos/Runner.app
+          /usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist" | grep -Fx com.nexaledger.nexaledger
+          /usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Info.plist" | grep -Fx 20
+          test ! -f "$app/embedded.mobileprovision"
+          # Flutter's no-codesign build supplies no development/distribution signing.
+          stage=$(mktemp -d)
+          mkdir "$stage/Payload"
+          ditto "$app" "$stage/Payload/Runner.app"
+          ditto -c -k --sequesterRsrc --keepParent "$stage/Payload" ios-artifacts/NexaLedger-Build39-iPhone-UNSIGNED-NOT-INSTALLABLE.ipa
+          unzip -l ios-artifacts/NexaLedger-Build39-iPhone-UNSIGNED-NOT-INSTALLABLE.ipa | grep 'Payload/Runner.app/Info.plist'
+          cp docs/IOS_BUILD39.md ios-artifacts/README.md
+          (cd ios-artifacts && shasum -a 256 *.zip *.ipa > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NexaLedger-Build39-iOS-unsigned-and-simulator
+          path: ios-artifacts/
+          if-no-files-found: error
+          retention-days: 30

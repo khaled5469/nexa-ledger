@@ -6,6 +6,7 @@ import 'workspace_ui.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
+import 'ios_share_origin.dart';
 import 'agriculture_demo.dart';
 import 'package:sqflite/sqflite.dart';
 
@@ -463,6 +464,7 @@ Future<void> shareTradeDocument(
   InvoiceSnapshot reviewed, {
   Future<Uint8List> Function(InvoiceSnapshot)? pdfBuilder,
   Future<void> Function(Uint8List, String, String)? shareBytes,
+  Rect? sharePositionOrigin,
 }) async {
   Future<InvoiceSnapshot> read() => reviewed.sale
       ? loadInvoice(db, reviewed.id)
@@ -485,6 +487,7 @@ Future<void> shareTradeDocument(
     [XFile.fromData(bytes, mimeType: 'application/pdf', name: name)],
     fileNameOverrides: [name],
     subject: subject,
+    sharePositionOrigin: sharePositionOrigin,
   );
 }
 
@@ -496,12 +499,12 @@ class InvoicePage extends StatefulWidget {
     required this.db,
     required this.id,
     this.sale = true,
-    this.onShare = shareTradeDocument,
+    this.onShare,
   });
   final Database db;
   final int id;
   final bool sale;
-  final InvoiceShare onShare;
+  final InvoiceShare? onShare;
   @override
   State<InvoicePage> createState() => _InvoicePageState();
 }
@@ -544,7 +547,13 @@ class _InvoicePageState extends State<InvoicePage> {
     if (busy) return;
     setState(() => busy = true);
     try {
-      await widget.onShare(widget.db, invoice);
+      final custom = widget.onShare;
+      if (custom != null) {
+        await custom(widget.db, invoice);
+      } else {
+        await shareTradeDocument(widget.db, invoice,
+            sharePositionOrigin: nexaShareOrigin(context));
+      }
     } on StateError catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
