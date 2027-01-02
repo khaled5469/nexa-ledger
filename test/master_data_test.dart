@@ -42,14 +42,19 @@ void main() {
         for (final t in tables) t: await db.query(t, orderBy: 'id'),
       };
       await master.renameCompany('Initial company', ' Updated company ');
-      await master.editProduct(oldProduct, 'Updated item', 'P2', '4.56');
+      await expectLater(
+        master.editProduct(oldProduct, 'Updated item', 'P2', '4.56'),
+        throwsStateError,
+      );
+      expect((await db.query('products')).single, oldProduct);
+      await master.editProduct(oldProduct, 'Updated item', 'P2', '3.03');
       await master.editParty(oldContacts[0], 'Updated customer', '');
       await master.editParty(oldContacts[1], 'Updated supplier', '789');
       expect((await db.query('products')).single, {
         ...oldProduct,
         'name': 'Updated item',
         'sku': 'P2',
-        'price': 456,
+        'price': 303,
       });
       expect((await db.query('parties', orderBy: 'id')).map((r) => r['kind']), [
         'customer',

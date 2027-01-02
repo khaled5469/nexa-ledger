@@ -40,6 +40,9 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
         text: details.reorderLevel == 0 ? '' : details.reorderLevel.toString(),
       );
   bool busy = false, stale = false;
+  bool get priceLocked =>
+      widget.initial?['selling_price_locked'] == 1 ||
+      widget.initial?['selling_price_locked'] == true;
   String? error;
   @override
   void dispose() {
@@ -116,6 +119,7 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
     bool numeric = false,
     bool integer = false,
     bool livePricing = false,
+    bool readOnly = false,
   }) =>
       Padding(
         padding: const EdgeInsets.only(top: 12),
@@ -124,12 +128,14 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
           controller: c,
           onChanged: livePricing ? (_) => setState(() {}) : null,
           enabled: !busy && !stale,
+          readOnly: readOnly,
           keyboardType: numeric
               ? TextInputType.numberWithOptions(decimal: !integer)
               : TextInputType.text,
           decoration: InputDecoration(
             labelText: label,
             hintText: hint,
+            suffixIcon: readOnly ? const Icon(Icons.lock_outline) : null,
             border: const OutlineInputBorder(),
           ),
         ),
@@ -284,7 +290,13 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
                 'master-price',
                 numeric: true,
                 livePricing: true,
+                readOnly: priceLocked,
               ),
+              if (priceLocked)
+                const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                        'Selling price is locked after a posted sale. Buying price remains editable.')),
               pricingSummary(),
               field(
                 unit,

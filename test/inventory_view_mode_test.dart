@@ -6,7 +6,7 @@ import 'package:nexaledger/inventory_grid.dart';
 import 'package:nexaledger/ledger.dart';
 import 'package:nexaledger/main.dart';
 import 'package:nexaledger/product_editor.dart';
-import 'package:nexaledger/stock_count.dart';
+import 'package:nexaledger/restock.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'trade_reversal_test.dart' show makeTradeDb;
@@ -162,7 +162,7 @@ void main() {
           find.byKey(ValueKey('inventory-grid-stock-count-$low')),
         );
         expect(
-          tester.widget<StockCountPage>(find.byType(StockCountPage)).productId,
+          tester.widget<RestockPage>(find.byType(RestockPage)).productId,
           low,
         );
         await tap(tester, find.byTooltip('Back'));
@@ -172,7 +172,7 @@ void main() {
           find.byKey(ValueKey('inventory-grid-count-area-$low')),
         );
         expect(
-          tester.widget<StockCountPage>(find.byType(StockCountPage)).productId,
+          tester.widget<RestockPage>(find.byType(RestockPage)).productId,
           low,
         );
         await tap(tester, find.byTooltip('Back'));

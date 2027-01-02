@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import 'master_data.dart';
+import 'ledger.dart';
 
 /// Product catalogue attributes are descriptive only; never stock quantity,
 /// acquisition cost or journal values. A unit label is not a conversion.
@@ -112,7 +113,8 @@ class ProductCatalog {
     COALESCE(d.brand,'') AS brand, COALESCE(d.barcode,'') AS barcode,
     COALESCE(d.unit,'unit') AS unit, COALESCE(d.description,'') AS description,
     COALESCE(d.reorder_level,0) AS reorder_level,
-    dates.created_at AS created_at, dates.updated_at AS updated_at, ref.buying_price AS buying_price
+    dates.created_at AS created_at, dates.updated_at AS updated_at, ref.buying_price AS buying_price,
+    EXISTS(SELECT 1 FROM document_lines l JOIN documents doc ON doc.id=l.document_id WHERE l.product_id=p.id AND doc.kind='sale') AS selling_price_locked
     FROM products p LEFT JOIN product_details d ON d.id=p.id
     LEFT JOIN product_dates dates ON dates.id=p.id
     LEFT JOIN product_reference_prices ref ON ref.id=p.id""";
@@ -210,6 +212,10 @@ class ProductCatalog {
       if (rows.length != 1 ||
           _masterKeys.any((key) => rows.single[key] != expected[key]))
         throw StateError('Product details changed. Reload before editing.');
+      if (basic['price'] != rows.single['price'] &&
+          await productHasPostedSale(tx, id)) {
+        throw StateError('Selling price is locked after a posted sale.');
+      }
       await _unique(tx, 'products', 'sku', basic['sku'] as String, id, 'SKU');
       await _unique(
         tx,

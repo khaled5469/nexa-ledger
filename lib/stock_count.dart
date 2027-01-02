@@ -146,7 +146,7 @@ class _StockCountPageState extends State<StockCountPage> {
     return Scaffold(
         floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.inventory,enabled:!busy&&!loading),
       appBar: AppBar(
-        title: const Text('Stock count'),
+        title: const Text('Physical stock count'),
         actions: [
           IconButton(
             onPressed: busy || loading ? null : reload,

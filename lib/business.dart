@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'ledger.dart';
 import 'statement.dart';
 import 'invoice.dart';
-import 'stock_count.dart';
+import 'restock.dart';
 import 'master_data.dart';
 import 'catalog.dart';
 import 'product_editor.dart';
@@ -155,7 +155,7 @@ class _BusinessPageState extends State<BusinessPage> {
     if(busy)return;
     setState(()=>busy=true);
     try{
-      await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StockCountPage(ledger:Ledger(widget.db),productId:row['id'] as int)));
+      await Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>RestockPage(ledger:Ledger(widget.db),productId:row['id'] as int)));
       if(mounted)await load();
     }finally{if(mounted)setState(()=>busy=false);}
   }
@@ -171,7 +171,7 @@ class _BusinessPageState extends State<BusinessPage> {
         const NexaPageIntro(kicker:'Stock / catalogue',title:'Product catalogue',subtitle:'Search, review and manage your product information. Product details are dated when saved.'),
         FilledButton.icon(onPressed:busy?null:()=>openProductEditor(),icon:const Icon(Icons.add),label:const Text('Add product')),
         const SizedBox(height:12),
-        const Text('Tap a product for stock count; pencil edits details.'),
+        const Text('Tap to add stock or count. Pencil edits details.'),
         const SizedBox(height:8),
         TextField(key:const Key('record-search'),controller:search,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:'Search name, SKU, barcode or date',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(tooltip:'Clear search',icon:const Icon(Icons.clear),onPressed:()=>setState(()=>search.clear())))),
         Wrap(spacing:6,children:[

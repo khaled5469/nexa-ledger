@@ -155,7 +155,7 @@ class InventoryGridCard extends StatelessWidget {
             children: [
               IconButton(
                 key: ValueKey('inventory-grid-stock-count-${row['id']}'),
-                tooltip: 'Open stock count',
+                tooltip: 'Add stock or physical count',
                 icon: const Icon(Icons.playlist_add_check),
                 onPressed: onCount,
               ),

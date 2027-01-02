@@ -139,6 +139,53 @@ class TradeReviewSnapshot {
   bool matches(bool s,bool c,int? id,List<TradeLine> other)=>s==sale&&c==credit&&id==partyId&&other.length==lines.length&&List.generate(lines.length,(i)=>i).every((i)=>lines[i].productId==other[i].productId&&lines[i].qty==other[i].qty&&lines[i].price==other[i].price);
 }
 bool sameTradeRow(Map<String,Object?> expected,Map<String,Object?> actual)=>expected.length==actual.length&&expected.keys.every((k)=>actual.containsKey(k)&&actual[k]==expected[k]);
+/// A reversal preserves its original sale document, so the catalogue
+/// selling price stays locked even when the sale is later corrected.
+Future<bool> productHasPostedSale(DatabaseExecutor db,int productId) async =>
+  (await db.rawQuery("SELECT 1 FROM document_lines l JOIN documents d ON d.id=l.document_id WHERE l.product_id=? AND d.kind='sale' LIMIT 1",[productId])).isNotEmpty;
+bool _sameOptionalRow(Map<String,Object?>? a,Map<String,Object?>? b)=>
+  a==null||b==null?a==null&&b==null:sameTradeRow(a,b);
+Map<String,Object?>? _freezeOptionalRow(Map<String,Object?>? row)=>row==null?null:Map<String,Object?>.unmodifiable(row);
+
+/// Exactly what the stock workflow showed, before entering a purchase.
+/// Descriptive rows and sale-lock state are compared, as well as stock.
+class RestockProductSnapshot {
+  RestockProductSnapshot._(this.database,Map<String,Object?> row,Map<String,Object?>? detail,Map<String,Object?>? reference,Map<String,Object?>? dates,this.sellingPriceLocked)
+    :product=Map.unmodifiable(row),_detail=_freezeOptionalRow(detail),_reference=_freezeOptionalRow(reference),_dates=_freezeOptionalRow(dates);
+  final Database database;
+  final Map<String,Object?> product;
+  final Map<String,Object?>? _detail,_reference,_dates;
+  final bool sellingPriceLocked;
+  int get productId=>product['id'] as int;
+  String get name=>product['name'] as String;
+  String get sku=>product['sku'] as String;
+  int get quantity=>product['qty'] as int;
+  int get bookValue=>product['stock_value'] as int;
+  int get sellingPrice=>product['price'] as int;
+  int? get buyingPrice=>_reference?['buying_price'] as int?;
+  String get unit=>_detail?['unit'] as String? ?? 'unit';
+  bool _matches(RestockProductSnapshot other)=>
+    identical(database,other.database)&&sameTradeRow(product,other.product)&&
+    _sameOptionalRow(_detail,other._detail)&&_sameOptionalRow(_reference,other._reference)&&
+    _sameOptionalRow(_dates,other._dates)&&sellingPriceLocked==other.sellingPriceLocked;
+}
+
+/// Immutable reviewed purchase including the new catalogue reference prices.
+/// Purchase quantities, exact acquisition cost and the journal are posted
+/// by the existing trade logic in the same transaction as those references.
+class RestockReviewSnapshot{
+  RestockReviewSnapshot._(this.before,this.addedQuantity,this.buyingPrice,this.sellingPrice,this.credit,this.supplierId,Map<String,Object?>? supplier)
+    :supplier=_freezeOptionalRow(supplier);
+  final RestockProductSnapshot before;
+  final int addedQuantity,buyingPrice,sellingPrice;
+  final bool credit;
+  final int? supplierId;
+  final Map<String,Object?>? supplier;
+  int get newQuantity=>before.quantity+addedQuantity;
+  int get total=>addedQuantity*buyingPrice;
+  int get newBookValue=>before.bookValue+total;
+}
+
 // Trade journals have exactly one nonzero entry per expected account.
 Map<String,BigInt> tradeJournal(bool sale,bool credit,BigInt total,BigInt cost)=>sale?{
   credit?'1100':'1000':total,'4000':-total,
@@ -216,7 +263,50 @@ class Ledger {
       return TradeReviewSnapshot._(db,sale,credit,partyId,copy,products,party);
     },exclusive:false);
   }
-  Future<int> trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines, TradeReviewSnapshot? review}) async {
+  Future<RestockProductSnapshot> _restockProduct(DatabaseExecutor tx,int productId) async{
+    final rows=await tx.query('products',where:'id=?',whereArgs:[productId]);
+    if(rows.length!=1)throw StateError('Product unavailable.');
+    Future<Map<String,Object?>?> optional(String table) async{
+      final rows=await tx.query(table,where:'id=?',whereArgs:[productId]);
+      if(rows.length>1)throw StateError('Product metadata does not reconcile.');
+      return rows.isEmpty?null:rows.single;
+    }
+    return RestockProductSnapshot._(db,rows.single,await optional('product_details'),
+      await optional('product_reference_prices'),await optional('product_dates'),await productHasPostedSale(tx,productId));
+  }
+  Future<RestockProductSnapshot> loadRestockProduct(int productId) =>
+    db.transaction((tx)=>_restockProduct(tx,productId),exclusive:false);
+  void _checkRestock(RestockProductSnapshot before,int quantity,int buyingPrice,int sellingPrice){
+    if(quantity<=0||quantity>1000000||buyingPrice<=0||buyingPrice>999999999||
+      sellingPrice<0||sellingPrice>999999999)throw ArgumentError('Enter a valid added quantity and prices.');
+    if(before.sellingPriceLocked&&sellingPrice!=before.sellingPrice)throw StateError('Selling price is locked after a posted sale.');
+    if(!validStock(BigInt.from(before.quantity),BigInt.from(before.bookValue)))throw StateError('Stock does not reconcile.');
+    if(!validStock(BigInt.from(before.quantity)+BigInt.from(quantity),
+      BigInt.from(before.bookValue)+BigInt.from(quantity)*BigInt.from(buyingPrice)))throw StateError('Projected stock exceeds the supported limit.');
+  }
+  Future<RestockReviewSnapshot> reviewRestock({required RestockProductSnapshot expected,required int addedQuantity,
+    required int buyingPrice,required int sellingPrice,required bool credit,int? supplierId}) async{
+    if(!identical(expected.database,db))throw StateError('Product belongs to another company.');
+    if(credit&&supplierId==null)throw ArgumentError('Choose a supplier for credit stock purchases.');
+    return db.transaction((tx)async{
+      final current=await _restockProduct(tx,expected.productId);
+      if(!expected._matches(current))throw StateError('Product, prices or stock changed. Refresh before reviewing.');
+      _checkRestock(current,addedQuantity,buyingPrice,sellingPrice);
+      Map<String,Object?>? supplier;
+      if(supplierId!=null){
+        final rows=await tx.query('parties',where:"id=? AND kind='supplier'",whereArgs:[supplierId]);
+        if(rows.length!=1)throw StateError('Supplier unavailable.');
+        supplier=rows.single;
+      }
+      return RestockReviewSnapshot._(current,addedQuantity,buyingPrice,sellingPrice,credit,supplierId,supplier);
+    },exclusive:false);
+  }
+  Future<int> postRestock(RestockReviewSnapshot review)=>_trade(
+    sale:false,credit:review.credit,partyId:review.supplierId,
+    lines:[TradeLine(review.before.productId,review.addedQuantity,review.buyingPrice)],restock:review);
+  Future<int> trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines, TradeReviewSnapshot? review}) =>
+    _trade(sale:sale,credit:credit,partyId:partyId,lines:lines,review:review);
+  Future<int> _trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines, TradeReviewSnapshot? review,RestockReviewSnapshot? restock}) async {
     // Freeze the input before any asynchronous work, so a caller cannot change
     // the quantity or price after validation or during an atomic transaction.
     if(lines.isEmpty||lines.length>1000)throw ArgumentError('Invalid transaction lines');
@@ -230,11 +320,20 @@ class Ledger {
     if(totalExact>postingLimit)throw ArgumentError('Transaction too large');
     final total=totalExact.toInt();
     if(review!=null&&(!identical(review.database,db)||!review.matches(sale,credit,partyId,postingLines)))throw StateError('Reviewed basket changed. Review again.');
+    if(restock!=null&&(!identical(restock.before.database,db)||sale||restock.credit!=credit||restock.supplierId!=partyId||
+      postingLines.length!=1||postingLines.single.productId!=restock.before.productId||postingLines.single.qty!=restock.addedQuantity||
+      postingLines.single.price!=restock.buyingPrice))throw StateError('Reviewed stock purchase changed.');
     return db.transaction((tx) async {
+      if(restock!=null){
+        final current=await _restockProduct(tx,restock.before.productId);
+        if(!restock.before._matches(current))throw StateError('Product, prices or stock changed. Review again.');
+        _checkRestock(current,restock.addedQuantity,restock.buyingPrice,restock.sellingPrice);
+      }
       if (partyId != null) {
         final party = await tx.query('parties', where: 'id=? AND kind=?', whereArgs: [partyId, sale ? 'customer':'supplier']);
         if (party.isEmpty) throw StateError('Invalid trading party');
         if(review!=null&&(review.party==null||!sameTradeRow(review.party!,party.single)))throw StateError('Trading party changed. Review again.');
+        if(restock!=null&&(restock.supplier==null||!sameTradeRow(restock.supplier!,party.single)))throw StateError('Supplier changed. Review again.');
       }
       if(review!=null){
         for(final expected in review.products.entries){
@@ -242,7 +341,8 @@ class Ledger {
           if(actual.length!=1||!sameTradeRow(expected.value,actual.single))throw StateError('Product or stock changed. Review again.');
         }
       }
-      final id = await tx.insert('documents', {'kind':sale?'sale':'purchase','party_id':partyId,'created':DateTime.now().toUtc().toIso8601String(),'total':total,'credit':credit?1:0});
+      final postedAt=DateTime.now().toUtc().toIso8601String();
+      final id = await tx.insert('documents', {'kind':sale?'sale':'purchase','party_id':partyId,'created':postedAt,'total':total,'credit':credit?1:0});
       var costTotal = BigInt.zero;
       for (final l in postingLines) {
         final rows = await tx.query('products', where:'id=?',whereArgs:[l.productId]);
@@ -274,6 +374,25 @@ class Ledger {
       } else {
         await entry('1200',total,0);
         await entry(credit?'2000':'1000',0,total);
+      }
+      if(restock!=null){
+        final before=restock.before,productId=before.productId;
+        final sellingChanged=restock.sellingPrice!=before.sellingPrice;
+        final buyingChanged=restock.buyingPrice!=before.buyingPrice;
+        if(sellingChanged){
+          if(await productHasPostedSale(tx,productId))throw StateError('Selling price is locked after a posted sale.');
+          if(await tx.update('products',{'price':restock.sellingPrice},where:'id=?',whereArgs:[productId])!=1)throw StateError('Product unavailable.');
+        }
+        if(buyingChanged){
+          await tx.insert('product_reference_prices',{'id':productId,'buying_price':restock.buyingPrice},conflictAlgorithm:ConflictAlgorithm.replace);
+        }
+        if(sellingChanged||buyingChanged){
+          if(before._dates==null){
+            await tx.insert('product_dates',{'id':productId,'created_at':null,'updated_at':postedAt});
+          }else if(await tx.update('product_dates',{'updated_at':postedAt},where:'id=?',whereArgs:[productId])!=1){
+            throw StateError('Product dates changed.');
+          }
+        }
       }
       return id;
     });

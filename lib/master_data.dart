@@ -95,6 +95,9 @@ class MasterData {
     await db.transaction((txn) async {
       final id = expected['id'] as int;
       await _uniqueSku(txn, fields['sku'] as String, id: id);
+      if (fields['price'] != expected['price'] && await productHasPostedSale(txn, id)) {
+        throw StateError('Selling price is locked after a posted sale.');
+      }
       if (await txn.update(
             'products',
             fields,
