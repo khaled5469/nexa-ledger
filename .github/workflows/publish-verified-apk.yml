@@ -1,0 +1,24 @@
+name: Publish verified APK
+on:
+  push:
+    branches: [apk-release-build39]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '3a7e2d4d3d583c20eb024717e01174ae84afd25ae017bd872218fd719f2f1375  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'ce0a18a4b09b414e1b15a23e04e7cc1a33b33188943c996d96bbec0e8f83b22f  NexaLedger.apk' | sha256sum -c -
+          gh release create development-39 NexaLedger.apk -R "$GH_REPO" --target c44c37a032059f63b5722d676c185f8318163f30 --title 'NexaLedger development build 39 (0.1.19)' --notes 'Reviewed stock additions with editable buying price, protected catalogue selling price after a posted sale, projected stock before confirmation and linked cash or credit purchase journal. Exact weighted costs and historical sales retained. Physical counts remain separate. 109 tests passed twice. Export a private backup before updating; physical phone install unverified.' --latest
