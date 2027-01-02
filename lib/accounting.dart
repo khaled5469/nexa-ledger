@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'account_ledger.dart';
+import 'journal_export.dart';
 import 'ledger.dart';
 import 'record_dates.dart';
 import 'report_data.dart';
@@ -588,8 +589,9 @@ class _JournalDocumentPageState extends State<JournalDocumentPage> {
 /// Date-first, read-only register; search selects complete postings rather than
 /// individual lines, so filtering by an account cannot fabricate an imbalance.
 class GeneralJournalRegisterPage extends StatefulWidget {
-  const GeneralJournalRegisterPage({super.key, required this.db});
+  const GeneralJournalRegisterPage({super.key, required this.db, this.shareBytes});
   final Database db;
+  final JournalCsvShare? shareBytes;
   @override
   State<GeneralJournalRegisterPage> createState() =>
       _GeneralJournalRegisterPageState();
@@ -603,6 +605,24 @@ class _GeneralJournalRegisterPageState
   String? kind;
   ReportRange? range;
   int limit = 50;
+  bool exporting = false;
+
+  Future<void> exportSelection(JournalRegisterView review,String? selected) async {
+    if(exporting||review.entries.isEmpty||!review.balances)return;
+    final reviewedRange=range, reviewedQuery=query.text;
+    setState(()=>exporting=true);
+    try {
+      final approved=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+        title:const Text('Share journal CSV?'),
+        content:Text('Export every matching posting and its debit/credit lines, including rows beyond the current page. Debit ${reportMoney(review.debit)} · Credit ${reportMoney(review.credit)}. The file contains private financial data, memo and party names. Share only with someone you trust.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('Cancel')),FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('Share CSV'))],
+      ));
+      if(approved!=true||!mounted)return;
+      await shareJournalCsv(widget.db,review,range:reviewedRange,kind:selected,query:reviewedQuery,shareBytes:widget.shareBytes,stillHere:()=>mounted&&(ModalRoute.of(context)?.isCurrent??false));
+    } catch(error) {
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Could not share journal. Refresh and review the records again.')));
+    } finally {if(mounted)setState(()=>exporting=false);}
+  }
 
   @override
   void dispose() {
@@ -652,13 +672,13 @@ class _GeneralJournalRegisterPageState
       title: const Text('General journal'),
       actions: [
         IconButton(
-          onPressed: refresh,
+          onPressed: exporting ? null : refresh,
           tooltip: 'Refresh journal',
           icon: const Icon(Icons.refresh),
         ),
       ],
     ),
-    floatingActionButton: nexaWorkspaceMenu(context, WorkspaceSection.finance),
+    floatingActionButton: nexaWorkspaceMenu(context, WorkspaceSection.finance,enabled:!exporting),
     body: FutureBuilder<JournalRegisterView>(
       future: snapshot,
       builder: (context, state) {
@@ -667,7 +687,7 @@ class _GeneralJournalRegisterPageState
         if (state.hasError || !state.hasData)
           return Center(
             child: OutlinedButton(
-              onPressed: refresh,
+              onPressed: exporting ? null : refresh,
               child: const Text('Journal unavailable. Retry'),
             ),
           );
@@ -696,6 +716,7 @@ class _GeneralJournalRegisterPageState
             TextField(
               key: const Key('journal-register-search'),
               controller: query,
+              enabled: !exporting,
               onChanged: (_) => setState(() => limit = 50),
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search),
@@ -717,7 +738,7 @@ class _GeneralJournalRegisterPageState
                 ])
                   DropdownMenuItem(value: p, child: Text(p)),
               ],
-              onChanged: choosePeriod,
+              onChanged: exporting ? null : choosePeriod,
             ),
             if (range != null)
               Padding(
@@ -746,7 +767,7 @@ class _GeneralJournalRegisterPageState
                     ),
                   ),
               ],
-              onChanged: (value) => setState(() {
+              onChanged: exporting ? null : (value) => setState(() {
                 kind = value == null || value.isEmpty ? null : value;
                 limit = 50;
               }),
@@ -779,6 +800,7 @@ class _GeneralJournalRegisterPageState
                 const Text(
                   'Gross journal totals, not income, profit or cash balance.',
                 ),
+                OutlinedButton.icon(key:const Key('journal-register-export'),onPressed:exporting||!all.balances||result.entries.isEmpty?null:()=>exportSelection(result,selected),icon:const Icon(Icons.download_outlined),label:Text(exporting?'Preparing…':'Export filtered CSV')),
                 if (!all.balances)
                   Text(
                     'Warning: the full journal contains an unbalanced posting; check the records.',
@@ -827,7 +849,7 @@ class _GeneralJournalRegisterPageState
                     ],
                   ),
                   trailing: const Icon(Icons.chevron_right),
-                  onTap: () async {
+                  onTap: exporting ? null : () async {
                     await Navigator.of(context).push(
                       MaterialPageRoute<void>(
                         builder: (_) => JournalDocumentPage(

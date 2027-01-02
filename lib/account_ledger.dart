@@ -362,6 +362,13 @@ Future<JournalDocument> loadJournalDocument(
       );
     }, exclusive: false);
 
+class JournalRegisterLine {
+  const JournalRegisterLine(this.account, this.name, this.debit, this.credit);
+  final String account, name;
+  final int debit, credit;
+  List<Object> get fingerprint => [account, name, debit, credit];
+}
+
 /// An immutable whole-posting projection, not an editable transaction list.
 /// Totals are gross debits and credits, not cash flow or profit.
 class JournalRegisterEntry {
@@ -374,6 +381,7 @@ class JournalRegisterEntry {
     required this.debit,
     required this.credit,
     required this.accountNames,
+    required this.lines,
   });
   final int documentId;
   final DateTime date;
@@ -381,6 +389,7 @@ class JournalRegisterEntry {
   final String? party;
   final BigInt debit, credit;
   final List<String> accountNames;
+  final List<JournalRegisterLine> lines;
   bool get balances => debit > BigInt.zero && debit == credit;
 }
 
@@ -433,6 +442,7 @@ class _RegisterGroup {
   final String kind, memo;
   final String? party;
   final accounts = <String>{};
+  final lines = <JournalRegisterLine>[];
   BigInt debit = BigInt.zero, credit = BigInt.zero;
 }
 
@@ -484,6 +494,7 @@ Future<JournalRegisterView> loadJournalRegister(Database db) =>
           posting.debit += BigInt.from(line.debit);
           posting.credit += BigInt.from(line.credit);
           posting.accounts.add('${line.account} ${names[line.account]}');
+          posting.lines.add(JournalRegisterLine(line.account, names[line.account]!, line.debit, line.credit));
         }
       }
       final sorted = groups.values.toList()
@@ -502,6 +513,7 @@ Future<JournalRegisterView> loadJournalRegister(Database db) =>
             debit: d.debit,
             credit: d.credit,
             accountNames: List.unmodifiable(d.accounts),
+            lines: List.unmodifiable(d.lines),
           ),
       ]);
     }, exclusive: false);
