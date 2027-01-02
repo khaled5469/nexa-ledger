@@ -108,6 +108,13 @@ class _AccountingPageState extends State<AccountingPage> {
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
+              key: const Key('general-journal-register'),
+              onPressed: () => open(GeneralJournalRegisterPage(db: widget.db)),
+              icon: const Icon(Icons.receipt_long_outlined),
+              label: const Text('General journal register'),
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
               key: const Key('manage-expense-accounts'),
               onPressed: () => open(CustomAccountsPage(db: widget.db)),
               icon: const Icon(Icons.category_outlined),
@@ -576,4 +583,271 @@ class _JournalDocumentPageState extends State<JournalDocumentPage> {
           ),
         ),
       );
+}
+
+/// Date-first, read-only register; search selects complete postings rather than
+/// individual lines, so filtering by an account cannot fabricate an imbalance.
+class GeneralJournalRegisterPage extends StatefulWidget {
+  const GeneralJournalRegisterPage({super.key, required this.db});
+  final Database db;
+  @override
+  State<GeneralJournalRegisterPage> createState() =>
+      _GeneralJournalRegisterPageState();
+}
+
+class _GeneralJournalRegisterPageState
+    extends State<GeneralJournalRegisterPage> {
+  late Future<JournalRegisterView> snapshot = loadJournalRegister(widget.db);
+  final query = TextEditingController();
+  String period = 'All dates';
+  String? kind;
+  ReportRange? range;
+  int limit = 50;
+
+  @override
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
+  void refresh() => setState(() {
+    snapshot = loadJournalRegister(widget.db);
+    limit = 50;
+  });
+
+  Future<void> choosePeriod(String? selected) async {
+    if (selected == null) return;
+    final today = DateTime.now();
+    if (selected == 'Custom dates') {
+      final result = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(1900),
+        lastDate: DateTime(2100, 12, 31),
+        initialDateRange: range == null
+            ? null
+            : DateTimeRange(start: range!.start, end: range!.last),
+      );
+      if (result == null || !mounted) return;
+      setState(() {
+        period = selected;
+        range = ReportRange(result.start, result.end);
+        limit = 50;
+      });
+    } else {
+      setState(() {
+        period = selected;
+        range = selected == 'This month'
+            ? ReportRange.month(today)
+            : selected == 'This year'
+            ? ReportRange.year(today)
+            : null;
+        limit = 50;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('General journal'),
+      actions: [
+        IconButton(
+          onPressed: refresh,
+          tooltip: 'Refresh journal',
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
+    floatingActionButton: nexaWorkspaceMenu(context, WorkspaceSection.finance),
+    body: FutureBuilder<JournalRegisterView>(
+      future: snapshot,
+      builder: (context, state) {
+        if (state.connectionState != ConnectionState.done)
+          return const Center(child: CircularProgressIndicator());
+        if (state.hasError || !state.hasData)
+          return Center(
+            child: OutlinedButton(
+              onPressed: refresh,
+              child: const Text('Journal unavailable. Retry'),
+            ),
+          );
+        final all = state.data!,
+            kinds = {for (final row in all.entries) row.kind}.toList()
+              ..sort(
+                (a, b) =>
+                    ledgerDocumentLabel(a).compareTo(ledgerDocumentLabel(b)),
+              );
+        final selected = kinds.contains(kind) ? kind : null;
+        final result = all.filtered(
+          range: range,
+          kind: selected,
+          query: query.text,
+        );
+        final visible = result.entries.take(limit).toList();
+        final colors = Theme.of(context).colorScheme;
+        return ListView(
+          padding: nexaPagePadding(context),
+          children: [
+            const NexaPageIntro(
+              kicker: 'Finance / accounting',
+              title: 'General journal',
+              subtitle: 'Review complete posted journals by date. Posting history is not editable; open a posting for its debit and credit lines.',
+            ),
+            TextField(
+              key: const Key('journal-register-search'),
+              controller: query,
+              onChanged: (_) => setState(() => limit = 50),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                labelText: 'Search date, account, memo or party',
+              ),
+            ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              key: const Key('journal-register-period'),
+              initialValue: period,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Posting dates'),
+              items: [
+                for (final p in [
+                  'All dates',
+                  'This month',
+                  'This year',
+                  'Custom dates',
+                ])
+                  DropdownMenuItem(value: p, child: Text(p)),
+              ],
+              onChanged: choosePeriod,
+            ),
+            if (range != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '${recordDate(range!.start).split(' ').first} – ${recordDate(range!.last).split(' ').first}',
+                ),
+              ),
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              key: Key('journal-register-kind-${selected ?? "all"}'),
+              initialValue: selected ?? '',
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Posting type'),
+              items: [
+                const DropdownMenuItem(
+                  value: '',
+                  child: Text('All posting types'),
+                ),
+                for (final k in kinds)
+                  DropdownMenuItem(
+                    value: k,
+                    child: Text(
+                      ledgerDocumentLabel(k),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (value) => setState(() {
+                kind = value == null || value.isEmpty ? null : value;
+                limit = 50;
+              }),
+            ),
+            const SizedBox(height: 12),
+            NexaSectionCard(
+              title: 'Filtered journal totals',
+              icon: Icons.balance_outlined,
+              children: [
+                Text(
+                  'Debit ${reportMoney(result.debit)}',
+                  key: const Key('journal-register-debit'),
+                ),
+                Text(
+                  'Credit ${reportMoney(result.credit)}',
+                  key: const Key('journal-register-credit'),
+                ),
+                Text(
+                  result.entries.isEmpty
+                      ? 'No postings in this selection'
+                      : result.balances
+                      ? 'Balanced postings'
+                      : 'Warning: at least one posting is unbalanced',
+                  key: const Key('journal-register-status'),
+                  style: TextStyle(
+                    color: result.balances ? colors.primary : colors.error,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const Text(
+                  'Gross journal totals, not income, profit or cash balance.',
+                ),
+                if (!all.balances)
+                  Text(
+                    'Warning: the full journal contains an unbalanced posting; check the records.',
+                    style: TextStyle(color: colors.error),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (visible.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(12),
+                child: Text('No matching journal postings.'),
+              ),
+            for (final entry in visible)
+              Card(
+                child: ListTile(
+                  key: Key('journal-register-posting-${entry.documentId}'),
+                  title: Text(
+                    recordDate(entry.date),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(ledgerDocumentLabel(entry.kind)),
+                      if (entry.party != null)
+                        Text(
+                          entry.party!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      if (entry.memo.isNotEmpty)
+                        Text(
+                          entry.memo,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      Text(
+                        'Debit ${reportMoney(entry.debit)} · Credit ${reportMoney(entry.credit)}',
+                      ),
+                      if (!entry.balances)
+                        Text(
+                          'Unbalanced posting',
+                          style: TextStyle(color: colors.error),
+                        ),
+                    ],
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => JournalDocumentPage(
+                          db: widget.db,
+                          id: entry.documentId,
+                        ),
+                      ),
+                    );
+                    if (mounted) refresh();
+                  },
+                ),
+              ),
+            if (result.entries.length > visible.length)
+              OutlinedButton(
+                onPressed: () => setState(() => limit += 50),
+                child: const Text('Show more postings'),
+              ),
+          ],
+        );
+      },
+    ),
+  );
 }

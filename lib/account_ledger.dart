@@ -361,3 +361,147 @@ Future<JournalDocument> loadJournalDocument(
         ),
       );
     }, exclusive: false);
+
+/// An immutable whole-posting projection, not an editable transaction list.
+/// Totals are gross debits and credits, not cash flow or profit.
+class JournalRegisterEntry {
+  const JournalRegisterEntry({
+    required this.documentId,
+    required this.date,
+    required this.kind,
+    required this.memo,
+    required this.party,
+    required this.debit,
+    required this.credit,
+    required this.accountNames,
+  });
+  final int documentId;
+  final DateTime date;
+  final String kind, memo;
+  final String? party;
+  final BigInt debit, credit;
+  final List<String> accountNames;
+  bool get balances => debit > BigInt.zero && debit == credit;
+}
+
+class JournalRegisterView {
+  JournalRegisterView(Iterable<JournalRegisterEntry> items)
+    : entries = List.unmodifiable(items),
+      debit = items.fold(BigInt.zero, (BigInt n, e) => n + e.debit),
+      credit = items.fold(BigInt.zero, (BigInt n, e) => n + e.credit);
+  final List<JournalRegisterEntry> entries;
+  final BigInt debit, credit;
+  bool get balances => debit == credit && entries.every((e) => e.balances);
+
+  JournalRegisterView filtered({
+    ReportRange? range,
+    String? kind,
+    String query = '',
+  }) {
+    final words = query
+        .toLowerCase()
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty);
+    return JournalRegisterView(
+      entries.where((e) {
+        if (range != null &&
+            (e.date.isBefore(range.start) ||
+                !e.date.isBefore(range.endExclusive))) {
+          return false;
+        }
+        if (kind != null && e.kind != kind) return false;
+        final local = e.date.toLocal();
+        String two(int n) => n.toString().padLeft(2, '0');
+        final date =
+            '${two(local.day)}/${two(local.month)}/${local.year} '
+            '${local.year}-${two(local.month)}-${two(local.day)}';
+        final text =
+            '${ledgerDocumentLabel(e.kind)} ${e.memo} ${e.party ?? ''} '
+                    '${e.accountNames.join(' ')} $date'
+                .toLowerCase();
+        return words.every(text.contains);
+      }),
+    );
+  }
+}
+
+class _RegisterGroup {
+  _RegisterGroup(this.id, this.date, this.kind, this.memo, this.party);
+  final int id;
+  final DateTime date;
+  final String kind, memo;
+  final String? party;
+  final accounts = <String>{};
+  BigInt debit = BigInt.zero, credit = BigInt.zero;
+}
+
+/// Scan by journal row ID in one read transaction; aggregate using BigInt and
+/// keep each complete document together. Zero-value stock counts do not have
+/// a financial journal and therefore do not appear. No writes or SQL SUM.
+Future<JournalRegisterView> loadJournalRegister(Database db) =>
+    db.transaction((tx) async {
+      final names = chartNames(await readCustomExpenses(tx));
+      final groups = <int, _RegisterGroup>{};
+      var cursor = 0;
+      while (true) {
+        final rows = await tx.rawQuery(
+          '''
+          SELECT j.id,j.document_id,j.account,j.debit,j.credit,d.created,d.kind,d.memo,p.name AS party_name
+          FROM journal j LEFT JOIN documents d ON d.id=j.document_id
+          LEFT JOIN parties p ON p.id=d.party_id
+          WHERE j.id>? ORDER BY j.id LIMIT 2000
+        ''',
+          [cursor],
+        );
+        if (rows.isEmpty) break;
+        for (final row in rows) {
+          cursor = row['id'] as int;
+          final line = _line(row, names);
+          final kind = row['kind'];
+          if (kind is! String ||
+              row['memo'] is! String ||
+              row['document_id'] is! int) {
+            throw const FormatException('Invalid journal document');
+          }
+          if (!accounts.containsKey(line.account) &&
+              !customExpensePostingKinds.contains(kind)) {
+            throw const FormatException(
+              'Custom expense posting has unsupported document type.',
+            );
+          }
+          final id = row['document_id'] as int;
+          final posting = groups.putIfAbsent(
+            id,
+            () => _RegisterGroup(
+              id,
+              _postingDate(row['created']),
+              kind,
+              row['memo'] as String,
+              row['party_name'] as String?,
+            ),
+          );
+          posting.debit += BigInt.from(line.debit);
+          posting.credit += BigInt.from(line.credit);
+          posting.accounts.add('${line.account} ${names[line.account]}');
+        }
+      }
+      final sorted = groups.values.toList()
+        ..sort((a, b) {
+          final date = b.date.compareTo(a.date);
+          return date != 0 ? date : b.id.compareTo(a.id);
+        });
+      return JournalRegisterView([
+        for (final d in sorted)
+          JournalRegisterEntry(
+            documentId: d.id,
+            date: d.date,
+            kind: d.kind,
+            memo: d.memo,
+            party: d.party,
+            debit: d.debit,
+            credit: d.credit,
+            accountNames: List.unmodifiable(d.accounts),
+          ),
+      ]);
+    }, exclusive: false);
