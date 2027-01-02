@@ -87,21 +87,24 @@ void main() {
         'Found stock',
       );
       final review = find.text('Review & post count');
-      await tester.ensureVisible(review);
+      await tester.scrollUntilVisible(review,150,scrollable:find.byType(Scrollable).first);
+      await tester.ensureVisible(review);await tester.pumpAndSettle();
       await tester.tap(review);
       await tester.pumpAndSettle();
       expect(find.text('Enter a verified positive cost'), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('count-cost')));
+      await tester.scrollUntilVisible(find.byKey(const Key('count-cost')),-120,scrollable:find.byType(Scrollable).first);
+      await tester.ensureVisible(find.byKey(const Key('count-cost')));await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('count-cost')), '1.50');
       await tester.pumpAndSettle();
-      await tester.ensureVisible(review);
+      await tester.scrollUntilVisible(review,150,scrollable:find.byType(Scrollable).first);
+      await tester.ensureVisible(review);await tester.pumpAndSettle();
       await tester.tap(review);
       await tester.pumpAndSettle();
       expect(find.text('Post stock adjustment?'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(ledger.events, isEmpty);
-      await tester.tap(review);
+      await tester.ensureVisible(review);await tester.pumpAndSettle();await tester.tap(review);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Post count'));
       await tester.pumpAndSettle();

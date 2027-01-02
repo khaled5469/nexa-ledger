@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 import 'package:sqflite/sqflite.dart';
 import 'ledger.dart';
 import 'report_data.dart';
@@ -142,7 +143,9 @@ class _ReportsPageState extends State<ReportsPage> {
         child: Text(label, style: Theme.of(context).textTheme.titleLarge));
     return Scaffold(
         appBar: AppBar(title: const Text('Financial reports')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
+        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.finance,enabled:true),
+        body: ListView(padding: nexaPagePadding(context), children: [
+          const NexaPageIntro(kicker:"Finance / reporting",title:"Reports",subtitle:"Actual posted amounts, not estimates."),
           Wrap(spacing: 8, runSpacing: 6, children: [
             for (final e in labels.entries)
               ChoiceChip(
@@ -169,6 +172,11 @@ class _ReportsPageState extends State<ReportsPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       heading('Profit and loss · selected period'),
+                      Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+                        const Text('OPERATING RESULT',style:TextStyle(fontSize:11,fontWeight:FontWeight.w800,letterSpacing:.8)),
+                        const SizedBox(height:5),Text(reportMoney(p.operatingResult),style:Theme.of(context).textTheme.headlineMedium?.copyWith(fontWeight:FontWeight.w800,color:Theme.of(context).colorScheme.primary)),
+                        Text(periodLabel,style:Theme.of(context).textTheme.bodySmall),
+                      ]))),
                       line('Sales revenue', revenue),
                       line('Cost of goods sold', cost),
                       line('Gross profit', gross),

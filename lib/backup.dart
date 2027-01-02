@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:share_plus/share_plus.dart';
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:file_picker/file_picker.dart';
@@ -99,13 +100,17 @@ class _BackupPageState extends State<BackupPage>{
   }
 
   @override
-  Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:const EdgeInsets.all(16),children:[
-    const Text('Create a consistent database snapshot and check its integrity. This local copy is stored in app-private storage and may be lost if the app is uninstalled or the device is lost. Export a copy to trusted storage. Backups contain unencrypted business data.'),
+  Widget build(BuildContext context)=>Scaffold(floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.more,enabled:!busy),appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:nexaPagePadding(context),children:[
+    const NexaPageIntro(kicker:'Workspace / backup',title:'Backup & restore',subtitle:'Keep control of your own business data.'),
+    NexaSectionCard(title:'Local snapshot',icon:Icons.backup_outlined,children:[
+      const Text('Create a consistent database snapshot and check its integrity. This local copy is stored in app-private storage and may be lost if the app is uninstalled or the device is lost. Export a copy to trusted storage. Backups contain unencrypted business data.'),
     FilledButton(onPressed:busy?null:backup,child:Text(busy?'Please wait…':'Create local snapshot')),
     if(snapshotPath!=null)OutlinedButton(onPressed:busy?null:export,child:const Text('Export verified backup')),
-    const Divider(),
+    ]),
+    NexaSectionCard(title:'Restore',icon:Icons.restore,children:[
     const Text('Restore verifies the selected database, references, posting rules and inventory value before asking to replace your local company. Current data is backed up first and the restore is atomic. Use only backups you trust.'),
     OutlinedButton(onPressed:busy?null:restore,child:const Text('Choose backup to restore')),
+    ]),
     if(result!=null)SelectableText(result!),
   ]));
 }

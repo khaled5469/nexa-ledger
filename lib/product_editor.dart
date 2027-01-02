@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 import 'package:sqflite/sqflite.dart';
 
 import 'catalog.dart';
@@ -160,21 +161,14 @@ class _ProductEditorPageState extends State<ProductEditorPage> {
     return PopScope(
       canPop: !busy,
       child: Scaffold(
+        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.inventory,enabled:!busy,aboveActions:true),
         appBar: AppBar(
           title: Text(initial == null ? 'New product' : 'Edit product'),
         ),
         body: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: nexaPagePadding(context),
           children: [
-            Text(
-              initial == null ? 'Create a product' : 'Product details',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Name, SKU and selling price are required. Other details are optional.',
-            ),
-            const SizedBox(height: 16),
+            NexaPageIntro(kicker:'Stock / product details',title:initial==null?'Create a product':'Product details',subtitle:'Name, SKU and selling price are required. Other details are optional.'),
             if (initial != null) ...[
               Text('Created: ${recordDate(initial['created_at'])}'),
               Text('Details updated: ${recordDate(initial['updated_at'])}'),

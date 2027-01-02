@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 
 import 'ledger.dart';
 import 'record_dates.dart';
@@ -197,6 +198,7 @@ class _StatementPageState extends State<StatementPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: Text(widget.name)),
+        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.more,enabled:!busy),
         body: FutureBuilder<List<Map<String, Object?>>>(
           future: data,
           builder: (context, snapshot) {
@@ -269,12 +271,13 @@ class _StatementPageState extends State<StatementPage> {
               );
             }
             return ListView(
-              padding: const EdgeInsets.all(16),
+              padding: nexaPagePadding(context),
               children: [
-                Text(
+                NexaPageIntro(kicker:widget.customer?'Contacts / receivables':'Contacts / payables',title:'Account statement',subtitle:'Posted activity and settlements.'),
+                Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Text(
                   'Outstanding: ${reportMoney(balance)}',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
+                  style:Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight:FontWeight.w800),
+                ))),
                 TextField(
                   key: const Key('settlement-amount'),
                   controller: amount,

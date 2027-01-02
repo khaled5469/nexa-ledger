@@ -119,6 +119,21 @@ class TradeLine {
   const TradeLine(this.productId, this.qty, this.price);
   final int productId, qty, price;
 }
+/// Immutable pre-posting snapshot. Review is read-only; the final transaction
+/// rejects stale stock, product master data or party details atomically.
+class TradeReviewSnapshot {
+  TradeReviewSnapshot._(this.database,this.sale,this.credit,this.partyId,List<TradeLine> lines,Map<int,Map<String,Object?>> products,Map<String,Object?>? party)
+      :lines=List.unmodifiable(lines),products=Map.unmodifiable(products.map((k,v)=>MapEntry(k,Map<String,Object?>.unmodifiable(v)))),party=party==null?null:Map<String,Object?>.unmodifiable(party);
+  final Database database;
+  final bool sale,credit;
+  final int? partyId;
+  final List<TradeLine> lines;
+  final Map<int,Map<String,Object?>> products;
+  final Map<String,Object?>? party;
+  int get total=>lines.fold<int>(0,(sum,l)=>sum+l.qty*l.price);
+  bool matches(bool s,bool c,int? id,List<TradeLine> other)=>s==sale&&c==credit&&id==partyId&&other.length==lines.length&&List.generate(lines.length,(i)=>i).every((i)=>lines[i].productId==other[i].productId&&lines[i].qty==other[i].qty&&lines[i].price==other[i].price);
+}
+bool sameTradeRow(Map<String,Object?> expected,Map<String,Object?> actual)=>expected.length==actual.length&&expected.keys.every((k)=>actual.containsKey(k)&&actual[k]==expected[k]);
 // Trade journals have exactly one nonzero entry per expected account.
 Map<String,BigInt> tradeJournal(bool sale,bool credit,BigInt total,BigInt cost)=>sale?{
   credit?'1100':'1000':total,'4000':-total,
@@ -165,33 +180,82 @@ class Ledger {
     }
     return ids;
   });
-  Future<int> trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines}) async {
-    if (lines.isEmpty || lines.length > 1000 || lines.any((l) => l.qty <= 0 || l.qty > 1000000 || l.price <= 0 || l.price > 999999999)) {
+  Future<TradeReviewSnapshot> reviewTrade({required bool sale,required bool credit,int? partyId,required List<TradeLine> lines}) async {
+    if(lines.isEmpty||lines.length>1000)throw ArgumentError('Invalid transaction lines');
+    final copy=List<TradeLine>.unmodifiable(lines);
+    if(copy.any((l)=>l.productId<=0||l.qty<=0||l.qty>1000000||l.price<=0||l.price>999999999))throw ArgumentError('Invalid transaction lines');
+    if(credit&&partyId==null)throw ArgumentError('Credit requires a customer or supplier');
+    final total=copy.fold(BigInt.zero,(sum,l)=>sum+BigInt.from(l.qty)*BigInt.from(l.price));
+    if(total>BigInt.from(9000000000000000))throw ArgumentError('Transaction too large');
+    return db.transaction((tx) async {
+      Map<String,Object?>? party;
+      if(partyId!=null){
+        final rows=await tx.query('parties',where:'id=? AND kind=?',whereArgs:[partyId,sale?'customer':'supplier']);
+        if(rows.length!=1)throw StateError('Invalid trading party');
+        party=rows.single;
+      }
+      final products=<int,Map<String,Object?>>{}, quantities=<int,BigInt>{};
+      for(final l in copy){
+        if(!products.containsKey(l.productId)){
+          final rows=await tx.query('products',where:'id=?',whereArgs:[l.productId]);
+          if(rows.length!=1)throw StateError('Product missing');
+          products[l.productId]=rows.single;
+        }
+        quantities[l.productId]=(quantities[l.productId]??BigInt.zero)+BigInt.from(l.qty);
+      }
+      for(final e in products.entries){
+        final stock=BigInt.from(e.value['qty'] as int),value=BigInt.from(e.value['stock_value'] as int);
+        if(!validStock(stock,value))throw StateError('Stock does not reconcile.');
+        if(sale&&quantities[e.key]!>stock)throw StateError("Insufficient stock: ${e.value['name']}");
+      }
+      return TradeReviewSnapshot._(db,sale,credit,partyId,copy,products,party);
+    },exclusive:false);
+  }
+  Future<int> trade({required bool sale, required bool credit, int? partyId, required List<TradeLine> lines, TradeReviewSnapshot? review}) async {
+    // Freeze the input before any asynchronous work, so a caller cannot change
+    // the quantity or price after validation or during an atomic transaction.
+    if(lines.isEmpty||lines.length>1000)throw ArgumentError('Invalid transaction lines');
+    final postingLines = List<TradeLine>.unmodifiable(lines);
+    if (postingLines.any((l) => l.productId <= 0 || l.qty <= 0 || l.qty > 1000000 || l.price <= 0 || l.price > 999999999)) {
       throw ArgumentError('Invalid transaction lines');
     }
     if (credit && partyId == null) throw ArgumentError('Credit requires a customer or supplier');
+    final postingLimit=BigInt.from(9000000000000000);
+    final totalExact=postingLines.fold(BigInt.zero,(s,l)=>s+BigInt.from(l.qty)*BigInt.from(l.price));
+    if(totalExact>postingLimit)throw ArgumentError('Transaction too large');
+    final total=totalExact.toInt();
+    if(review!=null&&(!identical(review.database,db)||!review.matches(sale,credit,partyId,postingLines)))throw StateError('Reviewed basket changed. Review again.');
     return db.transaction((tx) async {
       if (partyId != null) {
         final party = await tx.query('parties', where: 'id=? AND kind=?', whereArgs: [partyId, sale ? 'customer':'supplier']);
         if (party.isEmpty) throw StateError('Invalid trading party');
+        if(review!=null&&(review.party==null||!sameTradeRow(review.party!,party.single)))throw StateError('Trading party changed. Review again.');
       }
-      final total = lines.fold<int>(0, (s,l) => s + l.qty*l.price);
-      if (total > 9000000000000000) throw ArgumentError('Transaction too large');
+      if(review!=null){
+        for(final expected in review.products.entries){
+          final actual=await tx.query('products',where:'id=?',whereArgs:[expected.key]);
+          if(actual.length!=1||!sameTradeRow(expected.value,actual.single))throw StateError('Product or stock changed. Review again.');
+        }
+      }
       final id = await tx.insert('documents', {'kind':sale?'sale':'purchase','party_id':partyId,'created':DateTime.now().toUtc().toIso8601String(),'total':total,'credit':credit?1:0});
-      var costTotal = 0;
-      for (final l in lines) {
+      var costTotal = BigInt.zero;
+      for (final l in postingLines) {
         final rows = await tx.query('products', where:'id=?',whereArgs:[l.productId]);
         if (rows.isEmpty) throw StateError('Product missing');
         final row = rows.single;
-        final qty = row['qty'] as int, value = row['stock_value'] as int;
-        if (sale && qty < l.qty) throw StateError('Insufficient stock: ${row['name']}');
-        final cost = sale ? ((BigInt.from(value) * BigInt.from(l.qty)) ~/ BigInt.from(qty)).toInt() : l.qty*l.price;
-        final newQty = qty + (sale ? -l.qty : l.qty);
-        final newValue = value + (sale ? -cost : cost);
-        if (newQty > 100000000 || newValue > 9000000000000000) throw StateError('Stock limit exceeded');
-        await tx.update('products', {'qty':newQty,'stock_value':newValue},where:'id=?',whereArgs:[l.productId]);
-        await tx.insert('document_lines',{'document_id':id,'product_id':l.productId,'qty':l.qty,'unit_price':l.price,'cost':cost});
-        costTotal += cost;
+        final qty=BigInt.from(row['qty'] as int),value=BigInt.from(row['stock_value'] as int),units=BigInt.from(l.qty);
+        if(!validStock(qty,value))throw StateError('Stock does not reconcile: ${row['name']}');
+        if(sale&&qty<units)throw StateError('Insufficient stock: ${row['name']}');
+        final cost=sale?value*units~/qty:units*BigInt.from(l.price);
+        final newQty=qty+(sale?-units:units),newValue=value+(sale?-cost:cost);
+        if(!validStock(newQty,newValue))throw StateError('Stock limit exceeded');
+        costTotal+=cost;
+        // A sale may consume several high-value products even when its
+        // selling total is small. The journal must satisfy the same per-entry
+        // limit as restore validation. Reject before committing any rows.
+        if(costTotal>postingLimit)throw StateError('Transaction cost exceeds supported posting limit.');
+        await tx.update('products', {'qty':newQty.toInt(),'stock_value':newValue.toInt()},where:'id=?',whereArgs:[l.productId]);
+        await tx.insert('document_lines',{'document_id':id,'product_id':l.productId,'qty':l.qty,'unit_price':l.price,'cost':cost.toInt()});
       }
       Future<void> entry(String account,int debit,int credit) async {
         if (debit==0 && credit==0) return;
@@ -200,8 +264,8 @@ class Ledger {
       if (sale) {
         await entry(credit?'1100':'1000',total,0);
         await entry('4000',0,total);
-        await entry('5000',costTotal,0);
-        await entry('1200',0,costTotal);
+        await entry('5000',costTotal.toInt(),0);
+        await entry('1200',0,costTotal.toInt());
       } else {
         await entry('1200',total,0);
         await entry(credit?'2000':'1000',0,total);
@@ -350,6 +414,28 @@ class Ledger {
     WHERE d.kind IN ('capital','drawing','expense','cash_reversal')
     ORDER BY d.id DESC
   """);
+  Future<List<Map<String,Object?>>> partySummaries(bool customer)=>db.transaction((tx) async {
+    final parties=await tx.query('parties',where:'kind=?',whereArgs:[customer?'customer':'supplier'],orderBy:'name,id');
+    final documents=await tx.rawQuery("SELECT d.party_id,d.kind,d.total,d.credit,d.created FROM documents d JOIN parties p ON p.id=d.party_id WHERE p.kind=? ORDER BY d.id",[customer?'customer':'supplier']);
+    final balances=<int,BigInt>{},unknown=<int>{},latest=<int,String>{};
+    for(final doc in documents){
+      final id=doc['party_id'] as int;
+      final at=doc['created'];
+      if(at is String&&DateTime.tryParse(at)!=null){
+        final previous=latest[id];
+        if(previous==null||DateTime.parse(at).isAfter(DateTime.parse(previous)))latest[id]=at;
+      }
+      if(doc['credit']!=1||unknown.contains(id))continue;
+      try{
+        final amount=(balances[id]??BigInt.zero)+partyBalanceChange(doc,customer);
+        if(amount<BigInt.zero)throw StateError('Negative outstanding');
+        balances[id]=amount;
+      }catch(_){unknown.add(id);}
+    }
+    return parties.map((p){final id=p['id'] as int;return <String,Object?>{
+      ...p,'outstanding':unknown.contains(id)?null:balances[id]??BigInt.zero,'last_activity':latest[id],
+    };}).toList(growable:false);
+  },exclusive:false);
   Future<List<Map<String,Object?>>> statement(int partyId) => db.rawQuery("""
     SELECT d.*, COALESCE(correction.original_id,tc.original_id) AS reverses_id, COALESCE(corrected.id,tr.id) AS reversed_by, original.created AS reverses_date, reversal.created AS reversed_by_date
     FROM documents d

@@ -344,7 +344,7 @@ void main() {
     await tester.tap(refresh);
     await tester.pumpAndSettle();
     expect(db.refreshes, 2);
-    final inventory = find.widgetWithText(ActionChip, 'Inventory');
+    final inventory = find.widgetWithText(OutlinedButton, 'Inventory');
     await tester.scrollUntilVisible(inventory, -150,
         scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();

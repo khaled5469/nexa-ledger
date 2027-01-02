@@ -35,8 +35,8 @@ void main() {
     await tester.tap(find.text('Review & post'));await tester.pumpAndSettle();await tester.tap(find.text('Post'));await tester.pumpAndSettle();
     expect(find.text('Posted #1'),findsOneWidget);expect(find.text('Cash movement could not be posted.'),findsNothing);
     expect(ledger.rows.single['total'],2450);expect(ledger.rows.single['memo'],'Sample expense');expect(ledger.rows.single['kind'],'expense');
-    final original=find.text('Operating expense').last;
-    await tester.ensureVisible(original);await tester.tap(original);await tester.pumpAndSettle();
+    final original=find.widgetWithText(ListTile,'Operating expense');
+    await tester.scrollUntilVisible(original,160,scrollable:find.byType(Scrollable).first);await tester.ensureVisible(original);await tester.pumpAndSettle();await tester.tap(original);await tester.pumpAndSettle();
     expect(find.text('Reverse posted movement?'),findsOneWidget);
     await tester.tap(find.text('Post reversal'));await tester.pumpAndSettle();
     expect(find.text('Reason required'),findsOneWidget);

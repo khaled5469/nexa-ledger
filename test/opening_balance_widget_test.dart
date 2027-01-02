@@ -50,14 +50,14 @@ void main() {
         .pumpWidget(MaterialApp(home: OpeningBalancePage(ledger: ledger)));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('opening-amount')), '321.09');
-    await tester.tap(find.text('Add opening item'));
+    final add=find.text('Add opening item');await tester.scrollUntilVisible(add,140,scrollable:find.byType(Scrollable).first);await tester.ensureVisible(add);await tester.pumpAndSettle();await tester.tap(add);
     await tester.pumpAndSettle();
-    expect(find.text('Net opening equity: RM 321.09'), findsOneWidget);
+    final equity=find.text('Net opening equity: RM 321.09');await tester.scrollUntilVisible(equity,140,scrollable:find.byType(Scrollable).first);expect(equity, findsOneWidget);
     final reason = find.byKey(const Key('opening-reason'));
-    await tester.ensureVisible(reason);
+    await tester.scrollUntilVisible(reason,140,scrollable:find.byType(Scrollable).first);await tester.ensureVisible(reason);await tester.pumpAndSettle();
     await tester.enterText(reason, 'Synthetic sample');
     final review = find.text('Review opening balances');
-    await tester.ensureVisible(review);
+    await tester.scrollUntilVisible(review,140,scrollable:find.byType(Scrollable).first);await tester.ensureVisible(review);
     await tester.pumpAndSettle();
     await tester.tap(review);
     await tester.pumpAndSettle();
@@ -65,7 +65,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     expect(ledger.posted, isNull);
-    await tester.ensureVisible(review);
+    await tester.scrollUntilVisible(review,140,scrollable:find.byType(Scrollable).first);await tester.ensureVisible(review);
     await tester.pumpAndSettle();
     await tester.tap(review);
     await tester.pumpAndSettle();

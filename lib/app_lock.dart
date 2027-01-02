@@ -5,6 +5,7 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 
 const int lockIterations = 210000;
 
@@ -261,7 +262,7 @@ class _AppLockState extends State<AppLock> with WidgetsBindingObserver {
                                 shrinkWrap: true,
                                 padding: const EdgeInsets.all(24),
                                 children: [
-                                  const Icon(Icons.lock_outline, size: 56),
+                                  Center(child:nexaBrandMark(size:68)),
                                   const SizedBox(height: 16),
                                   Text('NexaLedger',
                                       textAlign: TextAlign.center,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 import 'ledger.dart';
 
 class CashOperationsPage extends StatefulWidget {
@@ -75,10 +76,12 @@ class _CashOperationsPageState extends State<CashOperationsPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Cash operations')),
-    body: ListView(padding: const EdgeInsets.all(16), children: [
+        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.finance,enabled:!busy),
+    body: ListView(padding: nexaPagePadding(context), children: [
+      const NexaPageIntro(kicker:'Finance / cash operations',title:'Cash operations',subtitle:'Capital, expenses and owner drawings.'),
       const Text('Record actual cash movements only. Sales, stock purchases and customer/supplier settlements are posted in their own modules. Owner drawings are not business expenses.'),
       const SizedBox(height: 16),
-      Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Card(child:Padding(padding:const EdgeInsets.all(14),child:Form(key: form, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         DropdownButtonFormField<CashOperation>(
           initialValue: operation, isExpanded: true,
           decoration: const InputDecoration(labelText: 'Movement type', border: OutlineInputBorder()),
@@ -97,7 +100,7 @@ class _CashOperationsPageState extends State<CashOperationsPage> {
           validator: (s) => s == null || s.trim().isEmpty || s.trim().length > 250 ? 'Description required (1–250 characters)' : null,
         ),
         FilledButton(onPressed: busy ? null : post, child: Text(busy ? 'Please wait…' : 'Review & post')),
-      ])),
+      ])))),
       const Divider(),
       Text('Posted cash movements',style:Theme.of(context).textTheme.titleLarge),
       FutureBuilder<List<Map<String,Object?>>>(future:records,builder:(context,snapshot){

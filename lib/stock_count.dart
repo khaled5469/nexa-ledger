@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 
 import 'ledger.dart';
 import 'record_dates.dart';
@@ -143,6 +144,7 @@ class _StockCountPageState extends State<StockCountPage> {
   Widget build(BuildContext context) {
     final row = product, p = plan;
     return Scaffold(
+        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.inventory,enabled:!busy&&!loading),
       appBar: AppBar(
         title: const Text('Stock count'),
         actions: [
@@ -154,8 +156,9 @@ class _StockCountPageState extends State<StockCountPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: nexaPagePadding(context),
         children: [
+          const NexaPageIntro(kicker:'Inventory / audited adjustment',title:'Stock adjustment',subtitle:'Reconcile actual stock without rewriting history.'),
           if (loading) const LinearProgressIndicator(),
           if (error != null) Text(error!),
           if (row != null) ...[

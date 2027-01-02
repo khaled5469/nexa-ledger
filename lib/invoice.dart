@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
@@ -562,6 +563,7 @@ class _InvoicePageState extends State<InvoicePage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
+        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.sales,enabled:!busy),
         appBar: AppBar(
           title:
               Text(widget.sale ? 'Review invoice' : 'Review purchase record'),
@@ -598,7 +600,7 @@ class _InvoicePageState extends State<InvoicePage> {
               );
             final i = snapshot.data!.$1!;
             return ListView(
-              padding: const EdgeInsets.all(16),
+              padding: nexaPagePadding(context),
               children: [
                 Text(i.company, style: Theme.of(context).textTheme.titleLarge),
                 Text(i.title, style: Theme.of(context).textTheme.titleMedium),

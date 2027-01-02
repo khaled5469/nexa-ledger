@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'workspace_ui.dart';
 import 'ledger.dart';
 import 'report_data.dart';
 
@@ -176,9 +177,11 @@ class _OpeningBalancePageState extends State<OpeningBalancePage> {
     final draft = entries.isEmpty ? null : OpeningPlan(entries, 'Draft');
     return Scaffold(
         appBar: AppBar(title: const Text('Opening balances')),
+        floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.finance,enabled:!busy&&!loading),
         body: loading
             ? const Center(child: CircularProgressIndicator())
-            : ListView(padding: const EdgeInsets.all(16), children: [
+            : ListView(padding: nexaPagePadding(context), children: [
+                const NexaPageIntro(kicker:"Finance / setup",title:"Opening balances",subtitle:"One-time starting position before trading."),
                 if (error != null)
                   Padding(
                       padding: const EdgeInsets.only(bottom: 12),
