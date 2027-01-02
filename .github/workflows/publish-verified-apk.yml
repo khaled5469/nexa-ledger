@@ -1,0 +1,24 @@
+name: Publish verified APK
+on:
+  push:
+    branches: [apk-release-build45]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '3f2be76ed3c3c5914978b04146d1a511ac1eefc77dcc3ca387934c7f2e4cf0d7  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '1f673887b0f468943836ef47abbeafc2c80cc5d480eb24ec7b17cb7cd3be9f3c  NexaLedger.apk' | sha256sum -c -
+          gh release create development-45 NexaLedger.apk -R "$GH_REPO" --target a309bf719e01f939276831095a23b299fe5ff949 --title 'NexaLedger development build 45 (0.1.25)' --notes 'Reviewed individual account ledger CSV export: dated opening, posting groups and closing balance, exact MYR, full ledger checks and confirmed private sharing. 138 tests passed twice; separate synthetic full business-cycle audit passed; Android CI passed. Export a private backup before updating; physical phone installation unverified.' --latest
