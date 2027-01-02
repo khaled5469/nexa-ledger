@@ -1,0 +1,25 @@
+name: Stop cancelled one-off iOS build
+on:
+  push:
+    branches: [cancel-ios-build39]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cancel:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cancel exactly the abandoned iOS run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          run=53237513844
+          test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .head_sha)" = a571ba9f2230f353bba2d2c4342707aaf43217e3
+          test "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .head_branch)" = ios-build39
+          if [ "$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .status)" != completed ]; then
+            gh run cancel "$run" -R "$GH_REPO"
+          fi
+          gh run view "$run" -R "$GH_REPO" --json status,conclusion
