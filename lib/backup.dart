@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:file_picker/file_picker.dart';
 import 'restore.dart';
+import 'company_reset.dart';
+import 'reset_confirmation.dart';
 
 class BackupPage extends StatefulWidget {
   const BackupPage({super.key,required this.db});
@@ -14,17 +16,20 @@ class BackupPage extends StatefulWidget {
   State<BackupPage> createState()=>_BackupPageState();
 }
 class _BackupPageState extends State<BackupPage>{
-  bool busy=false;
+  bool busy=false,companyExists=false;
   String? result;
   String? snapshotPath;
   @override
-  void initState(){super.initState();findLatestBackup();}
+  void initState(){super.initState();checkCompany();findLatestBackup();}
+  Future<void> checkCompany() async {
+    try{
+      final exists=canResetCompany(widget.db)&&(await widget.db.query('company',columns:['id'],limit:1)).isNotEmpty;
+      if(mounted)setState(()=>companyExists=exists);
+    }catch(_){}
+  }
   Future<void> findLatestBackup() async {
     try{
-      final dir=Directory(p.join(p.dirname(widget.db.path),'backups'));
-      if(!await dir.exists())return;
-      final files=await dir.list(followLinks:false).where((f)=>f is File&&RegExp(r'^nexaledger-[0-9]+\.db$').hasMatch(p.basename(f.path))).cast<File>().toList();
-      files.sort((a,b)=>p.basename(b.path).compareTo(p.basename(a.path)));
+      final files=await companyLocalBackups(widget.db);
       if(files.isEmpty||busy||!mounted)return;
       final candidate=files.first;
       final copy=await openDatabase(candidate.path,readOnly:true,singleInstance:false);
@@ -69,15 +74,74 @@ class _BackupPageState extends State<BackupPage>{
     finally{if(mounted)setState(()=>busy=false);}
   }
 
-  Future<void> restore() async {
+  Future<String?> chooseLocalSnapshot() async {
+    final files=await companyLocalBackups(widget.db);
+    if(!mounted)return null;
+    if(files.isEmpty){setState(()=>result='No private local snapshots yet.');return null;}
+    return showDialog<String>(context:context,builder:(context)=>AlertDialog(
+      title:const Text('Choose a private local snapshot'),
+      content:SizedBox(width:420,height:300,child:ListView.builder(itemCount:files.length,itemBuilder:(context,index){
+        final file=files[index],name=p.basename(file.path);
+        final stamp=int.tryParse(RegExp(r'^nexaledger-([0-9]+)\.db$').firstMatch(name)?.group(1)??'');
+        String title=name;
+        if(stamp!=null)try{
+          final date=DateTime.fromMicrosecondsSinceEpoch(stamp);
+          final day=MaterialLocalizations.of(context).formatFullDate(date);
+          final time=MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(date),alwaysUse24HourFormat:true);
+          title='$day · $time';
+        }catch(_){}
+        return ListTile(title:Text(title),subtitle:Text(name),onTap:()=>Navigator.pop(context,file.path));
+      })),
+      actions:[TextButton(onPressed:()=>Navigator.pop(context),child:const Text('Cancel'))],
+    ));
+  }
+
+  Future<void> resetCompany() async {
+    if(busy||!companyExists)return;
+    setState((){busy=true;result=null;});
+    bool committed=false;
+    try{
+      final plan=await CompanyResetPlan.prepare(widget.db);
+      if(!mounted)return;
+      // The confirmed private backup is immediately available for export,
+      // even if the user decides not to clear any records.
+      setState(()=>snapshotPath=plan.backup.file.path);
+      final phrase=await showDialog<String>(context:context,builder:(_)=>ResetCompanyConfirmDialog(
+        company:plan.company,products:plan.products,contacts:plan.contacts,documents:plan.documents,
+        backupName:p.basename(plan.backup.file.path),
+      ));
+      if(phrase!='RESET'||!mounted)return;
+      await plan.reset(phrase!);committed=true;
+      if(!mounted)return;
+      final nav=Navigator.of(context);
+      setState((){busy=false;companyExists=false;result='Company reset complete. Fresh recovery backup retained.';});
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Company reset. Private recovery backup kept.')));
+      await WidgetsBinding.instance.endOfFrame;
+      if(!mounted)return;
+      // Reset may have been opened from Finance or Settings. Reload the
+      // CompanyHome using the existing result contract, then return to setup.
+      nav.pop(true);
+      nav.popUntil((route)=>route.isFirst);
+    }catch(_){
+      if(mounted)setState(()=>result=committed?'Company reset completed. Return home to set up or restore your company.':'Reset stopped. Company records were not changed. A fresh verified backup and unchanged data are required.');
+    }finally{if(mounted)setState(()=>busy=false);}
+  }
+
+  Future<void> restore({bool local=false}) async {
     if(busy)return;
     setState((){busy=true;result=null;});
     bool committed=false;
     try {
-      final selection=await FilePicker.pickFiles(allowMultiple:false,withData:false);
-      if(selection==null||!mounted)return;
-      final path=selection.files.single.path;
-      if(path==null)throw const FormatException('Backup file unavailable');
+      String? path;
+      if(local){
+        path=await chooseLocalSnapshot();
+      }else{
+        final selection=await FilePicker.pickFiles(allowMultiple:false,withData:false);
+        if(selection==null||!mounted)return;
+        path=selection.files.single.path;
+        if(path==null)throw const FormatException('Backup file unavailable');
+      }
+      if(path==null||!mounted)return;
       final snapshot=await RestoreSnapshot.read(path);
       if(!mounted)return;
       final confirm=await showDialog<bool>(context:context,builder:(context)=>AlertDialog(
@@ -91,16 +155,17 @@ class _BackupPageState extends State<BackupPage>{
       setState(()=>snapshotPath=previous.path);
       await snapshot.replace(widget.db);committed=true;
       if(!mounted)return;
-      setState(()=>result='Restore completed. Current company reloaded. Pre-restore backup kept locally.');
+      setState((){busy=false;result='Restore completed. Current company reloaded. Pre-restore backup kept locally.';});
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('Backup restored successfully.')));
-      Navigator.pop(context,true);
+      await WidgetsBinding.instance.endOfFrame;
+      if(mounted)Navigator.pop(context,true);
     } catch (_){
-      if(mounted)setState(()=>result=committed?'Backup restored. Return to the home screen to reload the company.':'Restore stopped. Existing records were not replaced. Select an intact NexaLedger v2, v3, v4, v5, v6, v7, v8, v9 or v10 database backup.');
+      if(mounted)setState(()=>result=committed?'Backup restored. Return to the home screen to reload the company.':'Restore stopped. Existing records were not replaced. Select an intact NexaLedger v2, v3, v4, v5, v6, v7, v8, v9, v10 or v11 database backup.');
     } finally {if(mounted)setState(()=>busy=false);}
   }
 
   @override
-  Widget build(BuildContext context)=>Scaffold(floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.more,enabled:!busy),appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:nexaPagePadding(context),children:[
+  Widget build(BuildContext context)=>PopScope(canPop:!busy,child:Scaffold(floatingActionButton:nexaWorkspaceMenu(context,WorkspaceSection.more,enabled:!busy),appBar:AppBar(title:const Text('Backup & restore')),body:ListView(padding:nexaPagePadding(context),children:[
     const NexaPageIntro(kicker:'Workspace / backup',title:'Backup & restore',subtitle:'Keep control of your own business data.'),
     NexaSectionCard(title:'Local snapshot',icon:Icons.backup_outlined,children:[
       const Text('Create a consistent database snapshot and check its integrity. This local copy is stored in app-private storage and may be lost if the app is uninstalled or the device is lost. Export a copy to trusted storage. Backups contain unencrypted business data.'),
@@ -109,8 +174,14 @@ class _BackupPageState extends State<BackupPage>{
     ]),
     NexaSectionCard(title:'Restore',icon:Icons.restore,children:[
     const Text('Restore verifies the selected database, references, posting rules and inventory value before asking to replace your local company. Current data is backed up first and the restore is atomic. Use only backups you trust.'),
-    OutlinedButton(onPressed:busy?null:restore,child:const Text('Choose backup to restore')),
+    OutlinedButton(onPressed:busy?null:()=>restore(),child:const Text('Choose backup to restore')),
+    OutlinedButton(key:const Key('restore-local-snapshot'),onPressed:busy?null:()=>restore(local:true),child:const Text('Restore private local snapshot')),
+    ]),
+    NexaSectionCard(title:'Reset company',icon:Icons.warning_amber_outlined,children:[
+      const Text('Erase the current company and all of its posted records, products, stock and contacts. A fresh fully restorable private backup is required, followed by a separate typed confirmation and five-second countdown. Backups, app lock and appearance are kept.'),
+      OutlinedButton(key:const Key('reset-company'),style:OutlinedButton.styleFrom(foregroundColor:Theme.of(context).colorScheme.error),onPressed:busy||!companyExists?null:resetCompany,child:const Text('Reset company')),
+      if(!companyExists)const Text('No active company to reset.'),
     ]),
     if(result!=null)SelectableText(result!),
-  ]));
+  ])));
 }

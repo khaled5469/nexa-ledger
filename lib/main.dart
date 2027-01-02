@@ -278,7 +278,7 @@ class _CompanyHomeState extends State<CompanyHome> {
           Text('Financial controls',style:Theme.of(context).textTheme.titleLarge),
           Card(child:Column(children:[
             ListTile(leading:const Icon(Icons.account_balance_wallet_outlined),title:const Text('Cash operations'),subtitle:const Text('Capital, expenses and drawings'),onTap:()=>openPage(CashOperationsPage(ledger:Ledger(widget.db)))),
-            ListTile(leading:const Icon(Icons.analytics_outlined),title:const Text('Accounting'),subtitle:const Text('Posted ledger balances'),onTap:()=>openModule('Accounting')),
+            ListTile(leading:const Icon(Icons.analytics_outlined),title:const Text('Accounting'),subtitle:const Text('Account balances & journal history'),onTap:()=>openModule('Accounting')),
             ListTile(leading:const Icon(Icons.playlist_add_check),title:const Text('Opening balances'),subtitle:const Text('One-time setup before first posting'),onTap:()=>openPage(OpeningBalancePage(ledger:Ledger(widget.db)))),
             if(!widget.isDemo)ListTile(leading:const Icon(Icons.backup_outlined),title:const Text('Backup & restore'),onTap:openBackup),
           ])),
@@ -327,7 +327,7 @@ class WorkspaceHub extends StatelessWidget{
         ]),
         NexaSectionCard(title:'Financial controls',children:[
           item(Icons.account_balance_wallet_outlined,'Cash operations','Capital, expenses and drawings',openCash),
-          item(Icons.account_balance_outlined,'Accounting','Posted ledger balances',()=>openModule('Accounting')),
+          item(Icons.account_balance_outlined,'Accounting','Account balances & journal history',()=>openModule('Accounting')),
           item(Icons.analytics_outlined,'Financial reports','Profit and loss, cash and position',openReports),
           item(Icons.playlist_add_check,'Opening balances','One-time starting position',openOpening),
         ]),

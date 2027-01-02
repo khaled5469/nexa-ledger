@@ -12,6 +12,7 @@ import 'workspace_ui.dart';
 import 'trade_picker.dart';
 import 'report_data.dart';
 import 'inventory_grid.dart';
+import 'accounting.dart';
 
 /// Local text filtering never mutates, renumbers or reorders posted records.
 List<Map<String,Object?>> searchBusinessRows(List<Map<String,Object?>> rows,String query,{required bool inventory,required bool trade,bool outOfStock=false,bool lowStockOnly=false,bool inStockOnly=false,String tradeFilter="All"}) {
@@ -53,13 +54,13 @@ class _BusinessPageState extends State<BusinessPage> {
   int? party,product;
   final name=TextEditingController(),code=TextEditingController(),price=TextEditingController(),qty=TextEditingController(text:'1');
   @override
-  void initState(){super.initState();load();}
+  void initState(){super.initState();if(!accounting)load();}
   @override
   void dispose(){name.dispose();code.dispose();price.dispose();qty.dispose();search.dispose();super.dispose();}
   Future<void> load() async {
     if(mounted)setState((){loading=true;loadFailed=false;});
     try {
-      final data=accounting?await Ledger(widget.db).balances():inventory?await ProductCatalog(widget.db).load():trade?await Ledger(widget.db).tradeDocuments(sale):await Ledger(widget.db).partySummaries(kind=='customer');
+      final data=inventory?await ProductCatalog(widget.db).load():trade?await Ledger(widget.db).tradeDocuments(sale):await Ledger(widget.db).partySummaries(kind=='customer');
       final p=trade?await ProductCatalog(widget.db).load():await widget.db.query('products',orderBy:'name');
       final a=await widget.db.query('parties',where:'kind=?',whereArgs:[sale?'customer':'supplier'],orderBy:'name');
       if(mounted)setState((){rows=data;products=p;parties=a;loading=false;if(party!=null&&!a.any((r)=>r['id']==party))party=null;if(product!=null&&!p.any((r)=>r['id']==product))product=null;});
@@ -341,8 +342,9 @@ class _BusinessPageState extends State<BusinessPage> {
   ));
   @override
   Widget build(BuildContext context){
-    final visibleRows=accounting?rows:searchBusinessRows(rows,search.text,inventory:inventory,trade:trade,outOfStock:outOfStock,lowStockOnly:lowStockOnly,inStockOnly:inStockOnly,tradeFilter:tradeFilter);
-    final current=trade?WorkspaceSection.sales:inventory?WorkspaceSection.inventory:accounting?WorkspaceSection.finance:WorkspaceSection.more;
+    if(accounting)return AccountingPage(db:widget.db);
+    final visibleRows=searchBusinessRows(rows,search.text,inventory:inventory,trade:trade,outOfStock:outOfStock,lowStockOnly:lowStockOnly,inStockOnly:inStockOnly,tradeFilter:tradeFilter);
+    final current=trade?WorkspaceSection.sales:inventory?WorkspaceSection.inventory:WorkspaceSection.more;
     return PopScope(canPop:!busy,child:Scaffold(
       appBar:AppBar(title:Text(widget.module)),
       floatingActionButton:nexaWorkspaceMenu(context,current,enabled:!busy,atSectionRoot:inventory||saleHistory,aboveActions:pos),
@@ -356,7 +358,7 @@ class _BusinessPageState extends State<BusinessPage> {
       if(!pos)...[
         const SizedBox(height:16),Text('Posted transactions',style:Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight:FontWeight.w800)),
       ],
-    ]else if(!accounting)...[
+    ]else ...[
       NexaPageIntro(kicker:kind=='customer'?'Contacts / receivables':'Contacts / payables',title:widget.module,subtitle:'Manage contacts, statements and posted settlements.'),
       Card(color:Theme.of(context).colorScheme.primaryContainer,child:Padding(padding:const EdgeInsets.all(16),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
         Text(kind=='customer'?'TOTAL CUSTOMER RECEIVABLES':'TOTAL SUPPLIER PAYABLES',style:const TextStyle(fontSize:11,fontWeight:FontWeight.w800)),
@@ -367,12 +369,8 @@ class _BusinessPageState extends State<BusinessPage> {
         FilledButton(onPressed:busy?null:save,child:const Text('Add record'))
       ]),
       const Text('Tap contact for statement; pencil edits contact details.'),
-    ]else ...[
-      const NexaPageIntro(kicker:'Finance / ledger',title:'Accounting',subtitle:'Read-only posted balances, with debit and credit amounts.'),
-      NexaSectionCard(title:'Chart of accounts',children:[for(final a in accounts.entries)ListTile(contentPadding:EdgeInsets.zero,title:Text('${a.key} · ${a.value}'))]),
-      Text('Posted ledger balances',style:Theme.of(context).textTheme.titleLarge),
     ],
-    if(!accounting&&!pos)...[
+    if(!pos)...[
       const SizedBox(height:10),
       TextField(key:const Key('record-search'),controller:search,onChanged:(_)=>setState((){}),decoration:InputDecoration(labelText:inventory?'Search name, SKU, barcode or date':trade?'Search document, date or party':'Search name or phone',prefixIcon:const Icon(Icons.search),suffixIcon:search.text.isEmpty?null:IconButton(tooltip:'Clear search',icon:const Icon(Icons.clear),onPressed:()=>setState(()=>search.clear())))),
       if(trade)Wrap(spacing:6,children:[
@@ -381,8 +379,7 @@ class _BusinessPageState extends State<BusinessPage> {
       if(loading)const LinearProgressIndicator() else if(loadFailed)OutlinedButton(onPressed:load,child:const Text('Records unavailable. Retry')) else if(visibleRows.isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('No matching records')),
     ],
     if(!pos)for(final r in visibleRows)
-      if(accounting)Card(child:ListTile(title:Text(accounts[r['account']]??r['account'].toString()),subtitle:Text('Debit ${money(r['debit'] as int)} · Credit ${money(r['credit'] as int)}')))
-      else if(trade)postedTrade(r)
+      if(trade)postedTrade(r)
       else Card(child:ListTile(leading:CircleAvatar(backgroundColor:Theme.of(context).colorScheme.primaryContainer,child:Icon(Icons.person_outline,color:Theme.of(context).colorScheme.primary)),title:Text(r['name'].toString()),subtitle:Text([if((r['phone']??'').toString().isNotEmpty)r['phone'].toString(),r['outstanding']==null?'Balance unavailable':'Outstanding: ${reportMoney(r['outstanding'] as BigInt)}',r['last_activity']==null?'No posted activity':'Last activity ${recordDate(r['last_activity'])}'].join('\n')),trailing:masterEditButton(r),onTap:busy?null:()=>Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>StatementPage(ledger:Ledger(widget.db),partyId:r['id'] as int,name:r['name'].toString(),customer:kind=='customer'))))),
   ])));
   }
