@@ -59,7 +59,7 @@ void main() {
     final target = await makeTradeDb(inMemoryDatabasePath),
         legacyTarget = await makeTradeDb(inMemoryDatabasePath, version: 10);
     try {
-      expect(await db.getVersion(), 11);
+      expect(await db.getVersion(), 12);
       final catalog = ProductCatalog(db);
       final prior = (await catalog.load()).single;
       expect(prior['buying_price'], isNull);
@@ -84,7 +84,7 @@ void main() {
       await db.execute('VACUUM INTO ?', [v11Path]);
       final snap =
           await RestoreSnapshot.read(v11Path, factory: databaseFactoryFfi);
-      expect(snap.version, 11);
+      expect(snap.version, 12);
       await snap.replace(target);
       expect(await ProductCatalog(target).load(), [updated]);
       expect(await target.query('journal'), journal);

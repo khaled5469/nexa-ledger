@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'ledger.dart';
+import 'manual_journal.dart';
 
 /// Reads only the known, versioned tables from a private SQLite backup.
 /// Nothing is executed from the backup's schema or written to the live DB
@@ -29,8 +30,9 @@ class RestoreSnapshot {
     'opening_stock':['id','product_id','qty','value'],
     'settlement_reversals':['id','original_id'],
     'trade_reversals':['id','original_id'],
+    'manual_journal_reversals':['id','original_id'],
   };
-  static const limits = {'company':1,'parties':20000,'products':20000,'product_details':20000,'product_dates':20000,'product_reference_prices':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000};
+  static const limits = {'company':1,'parties':20000,'products':20000,'product_details':20000,'product_dates':20000,'product_reference_prices':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000,'manual_journal_reversals':100000};
 
   static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
     final size=await File(path).length();
@@ -38,16 +40,16 @@ class RestoreSnapshot {
     final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
     try {
       final version=await db.getVersion();
-      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10&&version!=11)throw const FormatException('Only NexaLedger v2–v11 database backups are supported.');
+      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10&&version!=11&&version!=12)throw const FormatException('Only NexaLedger v2–v12 database backups are supported.');
       final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
       final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
-      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')&&(version>=9||name!='product_details')&&(version>=10||name!='product_dates')&&(version>=11||name!='product_reference_prices')).toSet();
+      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')&&(version>=9||name!='product_details')&&(version>=10||name!='product_dates')&&(version>=11||name!='product_reference_prices')&&(version>=12||name!='manual_journal_reversals')).toSet();
       if(tableNames.length!=expectedTables.length||!tableNames.containsAll(expectedTables)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
       final integrity=await db.rawQuery('PRAGMA integrity_check');
       if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
       final data=<String,List<Map<String,Object?>>>{};
       for(final entry in columns.entries){
-        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)||(entry.key=='product_details'&&version<9)||(entry.key=='product_dates'&&version<10)||(entry.key=='product_reference_prices'&&version<11)){data[entry.key]=[];continue;}
+        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)||(entry.key=='product_details'&&version<9)||(entry.key=='product_dates'&&version<10)||(entry.key=='product_reference_prices'&&version<11)||(entry.key=='manual_journal_reversals'&&version<12)){data[entry.key]=[];continue;}
         final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
         final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
         if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
@@ -100,14 +102,14 @@ class RestoreSnapshot {
     final totals=<Object?,BigInt>{},costs=<Object?,BigInt>{};
     for(final r in docs.values){
       final kind=r['kind'],party=partiesById[r['party_id']];
-      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal','stock_count',...openingDocumentKinds,...settlementReversalKinds,...tradeReversalKinds].contains(kind)||(kind!='stock_count'&&kind!='opening_inventory'&&!positive(r['total']))||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
+      if(!['sale','purchase','receipt','payment','capital','drawing','expense','cash_reversal','stock_count',...openingDocumentKinds,...settlementReversalKinds,...tradeReversalKinds,...manualJournalKinds].contains(kind)||(kind!='stock_count'&&kind!='opening_inventory'&&!positive(r['total']))||!natural(r['total'])||![0,1].contains(r['credit'])||!text(r['created'])||DateTime.tryParse(r['created'] as String)==null||!text(r['memo'],blank:true))fail();
       if((kind=='receipt'||kind=='payment'||settlementReversalKinds.contains(kind))&&(r['total'] as int)>999999999)fail();
       if(r['party_id']!=null&&party==null)fail();
       if(kind=='sale'||kind=='receipt'||kind=='opening_receivable'||kind=='receipt_reversal'||kind=='sale_reversal'){if(party!=null&&party['kind']!='customer')fail();}
       if(kind=='purchase'||kind=='payment'||kind=='opening_payable'||kind=='payment_reversal'||kind=='purchase_reversal'){if(party!=null&&party['kind']!='supplier')fail();}
       if(r['credit']==1&&party==null)fail();
       if((kind=='receipt'||kind=='payment'||kind=='opening_receivable'||kind=='opening_payable'||settlementReversalKinds.contains(kind))&&(r['credit']!=1||party==null))fail();
-      if(['capital','drawing','expense','cash_reversal','stock_count','opening_cash','opening_inventory'].contains(kind)&&(r['credit']!=0||party!=null))fail();
+      if(['capital','drawing','expense','cash_reversal','stock_count','opening_cash','opening_inventory',...manualJournalKinds].contains(kind)&&(r['credit']!=0||party!=null))fail();
     }
     final settlementById=<Object?>{},settledCorrections=<Object?>{};
     for(final link in tables['settlement_reversals']!){
@@ -128,6 +130,18 @@ class RestoreSnapshot {
       tradeById[link['id']]=original;
     }
     for(final r in docs.values){if(tradeReversalKinds.contains(r['kind'])&&!tradeById.containsKey(r['id']))fail();}
+    final manualReversed=<Object?>{},manualSources=<Object?,Object?>{};
+    for(final link in tables['manual_journal_reversals']!) {
+      final reverse=docs[link['id']], original=docs[link['original_id']];
+      if(version<12||reverse==null||original==null||!positive(link['original_id'])||
+          (link['id'] as int)<=(link['original_id'] as int)||reverse['kind']!='manual_journal_reversal'||original['kind']!='manual_journal'||reverse['total']!=original['total']||
+          DateTime.parse(reverse['created'] as String).isBefore(DateTime.parse(original['created'] as String))||!manualReversed.add(link['original_id']))fail();
+      manualSources[link['id']]=link['original_id'];
+    }
+    for(final doc in docs.values) if(manualJournalKinds.contains(doc['kind'])) {
+      if(version<12||!utcTimestamp(doc['created'])||doc['kind']=='manual_journal_reversal'&&!manualSources.containsKey(doc['id']))fail();
+      try{if(manualJournalMemo(doc['memo'] as String)!=doc['memo'])fail();}catch(_){fail();}
+    }
     final openingStock=<Object?,Map<String,Object?>>{};
     for(final row in tables['opening_stock']!){
       final doc=docs[row['id']];
@@ -247,10 +261,12 @@ class RestoreSnapshot {
         (valueByProduct[product['id']]??BigInt.zero)!=BigInt.from(product['stock_value'] as int))fail();
     }
     // Each document must have precisely the same net accounts as the posting rules.
+    final manualRows=<Object?,List<ManualJournalLine>>{};
     final journals=<Object?,Map<String,BigInt>>{},settlementJournalRows=<Object?,int>{},tradeJournalRows=<Object?,List<Map<String,Object?>>>{};
     for(final r in tables['journal']!){
       if(!docs.containsKey(r['document_id'])||!natural(r['debit'])||!natural(r['credit'])||(r['debit']!=0&&r['credit']!=0)||(r['debit']==0&&r['credit']==0)||!text(r['account'],max:10))fail();
       final doc=docs[r['document_id']]!,kind=doc['kind'];
+      if(manualJournalKinds.contains(kind))manualRows.putIfAbsent(r['document_id'],()=>[]).add(ManualJournalLine.read(r));
       if(tradeById.containsKey(r['document_id'])||tradeCorrected.contains(r['document_id']))tradeJournalRows.putIfAbsent(r['document_id'],()=>[]).add(r);
       if(kind=='receipt'||kind=='payment'||settlementReversalKinds.contains(kind)){
         if((r['debit']==0?r['credit']:r['debit'])!=doc['total'])fail();
@@ -267,6 +283,15 @@ class RestoreSnapshot {
       final expected=<String,BigInt>{};
       void e(String account,BigInt value){if(value!=BigInt.zero)expected[account]=value;}
       switch(r['kind']){
+        case 'manual_journal': case 'manual_journal_reversal':
+          final lines=manualRows[key]??[];
+          try {if(validateManualJournal(lines)!=r['total'])fail();}catch(_){fail();}
+          if(r['kind']=='manual_journal_reversal'){
+            final original=manualRows[manualSources[key]]??[];
+            if(!matchingManualLines(original.map((l)=>l.reversed).toList(),lines))fail();
+          }
+          for(final line in lines)e(line.account,BigInt.from(line.debit)-BigInt.from(line.credit));
+          break;
         case 'sale': e(r['credit']==1?'1100':'1000',n);e('4000',-n);e('5000',cost);e('1200',-cost);break;
         case 'purchase': e('1200',n);e(r['credit']==1?'2000':'1000',-n);break;
         case 'sale_reversal': case 'purchase_reversal':
@@ -312,7 +337,8 @@ class RestoreSnapshot {
       if(version<9&&tables['product_details']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring detailed product data.');
       if(version<10&&tables['product_dates']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring dated products.');
       if(version<11&&tables['product_reference_prices']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring buying reference prices.');
-      final active=columns.keys.where((t)=>(version>=9||t!='product_details')&&(version>=10||t!='product_dates')&&(version>=11||t!='product_reference_prices')).toList();
+      if(version<12&&(tables['manual_journal_reversals']!.isNotEmpty||tables['documents']!.any((r)=>manualJournalKinds.contains(r['kind']))))throw const FormatException('Update NexaLedger before restoring manual journals.');
+      final active=columns.keys.where((t)=>(version>=9||t!='product_details')&&(version>=10||t!='product_dates')&&(version>=11||t!='product_reference_prices')&&(version>=12||t!='manual_journal_reversals')).toList();
       for(final table in active.reversed) {await tx.delete(table);}
       for(final table in active){
         for(final row in tables[table]!) {await tx.insert(table,row);}

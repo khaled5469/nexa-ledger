@@ -1,4 +1,5 @@
 import 'package:sqflite/sqflite.dart';
+
 import 'ledger.dart';
 import 'report_data.dart';
 
@@ -25,6 +26,8 @@ const documentLabels = <String, String>{
   'drawing': 'Owner drawings',
   'expense': 'Operating expense',
   'cash_reversal': 'Cash movement reversal',
+  'manual_journal': 'Manual journal',
+  'manual_journal_reversal': 'Manual journal reversal',
   'stock_count': 'Stock count',
   'opening_cash': 'Opening cash',
   'opening_receivable': 'Opening receivable',
@@ -97,11 +100,14 @@ Future<LedgerAccountOverview> loadLedgerAccountOverview(Database db) =>
       final acc = {for (final c in accounts.keys) c: _Accumulator()};
       var cursor = 0;
       while (true) {
-        final rows = await tx.rawQuery('''
+        final rows = await tx.rawQuery(
+          '''
       SELECT j.id,j.account,j.debit,j.credit,d.created FROM journal j
       LEFT JOIN documents d ON d.id=j.document_id
       WHERE j.id>? ORDER BY j.id LIMIT 2000
-    ''', [cursor]);
+    ''',
+          [cursor],
+        );
         if (rows.isEmpty) break;
         for (final r in rows) {
           cursor = r['id'] as int;
@@ -112,24 +118,30 @@ Future<LedgerAccountOverview> loadLedgerAccountOverview(Database db) =>
       final list = [
         for (final e in acc.entries)
           LedgerAccountTotal(
-              e.key, e.value.debit, e.value.credit, e.value.lastDate)
+            e.key,
+            e.value.debit,
+            e.value.credit,
+            e.value.lastDate,
+          ),
       ];
       return LedgerAccountOverview(
-          List.unmodifiable(list),
-          list.fold(BigInt.zero, (BigInt n, a) => n + a.debit),
-          list.fold(BigInt.zero, (BigInt n, a) => n + a.credit));
+        List.unmodifiable(list),
+        list.fold(BigInt.zero, (BigInt n, a) => n + a.debit),
+        list.fold(BigInt.zero, (BigInt n, a) => n + a.credit),
+      );
     }, exclusive: false);
 
 class AccountPosting {
-  const AccountPosting(
-      {required this.documentId,
-      required this.date,
-      required this.kind,
-      required this.memo,
-      required this.party,
-      required this.debit,
-      required this.credit,
-      required this.running});
+  const AccountPosting({
+    required this.documentId,
+    required this.date,
+    required this.kind,
+    required this.memo,
+    required this.party,
+    required this.debit,
+    required this.credit,
+    required this.running,
+  });
   final int documentId;
   final DateTime date;
   final String kind, memo;
@@ -138,11 +150,12 @@ class AccountPosting {
 }
 
 class AccountHistory {
-  const AccountHistory(
-      {required this.opening,
-      required this.debit,
-      required this.credit,
-      required this.entries});
+  const AccountHistory({
+    required this.opening,
+    required this.debit,
+    required this.credit,
+    required this.entries,
+  });
   final BigInt opening, debit, credit;
   final List<AccountPosting> entries;
   BigInt get closing => opening + debit - credit;
@@ -157,8 +170,11 @@ class _PostingGroup {
   BigInt debit = BigInt.zero, credit = BigInt.zero;
 }
 
-Future<AccountHistory> loadAccountHistory(Database db, String code,
-    {ReportRange? range}) {
+Future<AccountHistory> loadAccountHistory(
+  Database db,
+  String code, {
+  ReportRange? range,
+}) {
   if (!accounts.containsKey(code)) throw ArgumentError('Unknown account');
   return db.transaction((tx) async {
     var cursor = 0,
@@ -167,12 +183,15 @@ Future<AccountHistory> loadAccountHistory(Database db, String code,
         credit = BigInt.zero;
     final groups = <int, _PostingGroup>{};
     while (true) {
-      final rows = await tx.rawQuery('''
+      final rows = await tx.rawQuery(
+        '''
         SELECT j.id,j.document_id,j.account,j.debit,j.credit,d.created,d.kind,d.memo,p.name AS party_name
         FROM journal j LEFT JOIN documents d ON d.id=j.document_id
         LEFT JOIN parties p ON p.id=d.party_id
         WHERE j.account=? AND j.id>? ORDER BY j.id LIMIT 2000
-      ''', [code, cursor]);
+      ''',
+        [code, cursor],
+      );
       if (rows.isEmpty) break;
       for (final r in rows) {
         cursor = r['id'] as int;
@@ -190,7 +209,9 @@ Future<AccountHistory> loadAccountHistory(Database db, String code,
             memo = r['memo'] as String,
             party = r['party_name'] as String?;
         final g = groups.putIfAbsent(
-            id, () => _PostingGroup(id, date, kind, memo, party));
+          id,
+          () => _PostingGroup(id, date, kind, memo, party),
+        );
         g.debit += d;
         g.credit += c;
         debit += d;
@@ -206,7 +227,8 @@ Future<AccountHistory> loadAccountHistory(Database db, String code,
     final entries = <AccountPosting>[];
     for (final g in chronological) {
       running += g.debit - g.credit;
-      entries.add(AccountPosting(
+      entries.add(
+        AccountPosting(
           documentId: g.id,
           date: g.date,
           kind: g.kind,
@@ -214,52 +236,83 @@ Future<AccountHistory> loadAccountHistory(Database db, String code,
           party: g.party,
           debit: g.debit,
           credit: g.credit,
-          running: running));
+          running: running,
+        ),
+      );
     }
     return AccountHistory(
-        opening: opening,
-        debit: debit,
-        credit: credit,
-        entries: List.unmodifiable(entries.reversed));
+      opening: opening,
+      debit: debit,
+      credit: credit,
+      entries: List.unmodifiable(entries.reversed),
+    );
   }, exclusive: false);
 }
 
 class JournalDocument {
-  const JournalDocument(
-      {required this.date,
-      required this.kind,
-      required this.memo,
-      required this.party,
-      required this.lines,
-      required this.debits,
-      required this.credits});
+  const JournalDocument({
+    required this.date,
+    required this.kind,
+    required this.memo,
+    required this.party,
+    required this.lines,
+    required this.debits,
+    required this.credits,
+    this.reversedByDate,
+    this.originalDate,
+  });
   final DateTime date;
   final String kind, memo;
   final String? party;
   final List<JournalLineView> lines;
   final BigInt debits, credits;
+  final DateTime? reversedByDate, originalDate;
   bool get balances => lines.isNotEmpty && debits == credits;
 }
 
-Future<JournalDocument> loadJournalDocument(Database db, int id) =>
-    db.transaction((tx) async {
-      final documents = await tx.rawQuery(
-          'SELECT d.created,d.kind,d.memo,p.name AS party_name FROM documents d LEFT JOIN parties p ON p.id=d.party_id WHERE d.id=?',
-          [id]);
-      if (documents.length != 1)
-        throw StateError('Posting no longer available');
-      final doc = documents.single;
-      final rows = await tx.query('journal',
-          where: 'document_id=?', whereArgs: [id], orderBy: 'id');
-      final lines = rows.map(_line).toList(growable: false);
-      return JournalDocument(
-          date: _postingDate(doc['created']),
-          kind: doc['kind'] as String,
-          memo: doc['memo'] as String,
-          party: doc['party_name'] as String?,
-          lines: lines,
-          debits: lines.fold(
-              BigInt.zero, (BigInt n, l) => n + BigInt.from(l.debit)),
-          credits: lines.fold(
-              BigInt.zero, (BigInt n, l) => n + BigInt.from(l.credit)));
-    }, exclusive: false);
+Future<JournalDocument> loadJournalDocument(
+  Database db,
+  int id,
+) => db.transaction((tx) async {
+  final documents = await tx.rawQuery(
+    'SELECT d.created,d.kind,d.memo,p.name AS party_name FROM documents d LEFT JOIN parties p ON p.id=d.party_id WHERE d.id=?',
+    [id],
+  );
+  if (documents.length != 1) throw StateError('Posting no longer available');
+  final doc = documents.single;
+  final rows = await tx.query(
+    'journal',
+    where: 'document_id=?',
+    whereArgs: [id],
+    orderBy: 'id',
+  );
+  final lines = rows.map(_line).toList(growable: false);
+  DateTime? reversedByDate, originalDate;
+  if (doc['kind'] == 'manual_journal' ||
+      doc['kind'] == 'manual_journal_reversal') {
+    final links = await tx.rawQuery(
+      'SELECT o.created AS original_date,r.created AS reversal_date FROM manual_journal_reversals m JOIN documents o ON o.id=m.original_id JOIN documents r ON r.id=m.id WHERE m.original_id=? OR m.id=?',
+      [id, id],
+    );
+    if (links.isNotEmpty) {
+      if (doc['kind'] == 'manual_journal')
+        reversedByDate = _postingDate(links.single['reversal_date']);
+      else
+        originalDate = _postingDate(links.single['original_date']);
+    }
+  }
+  return JournalDocument(
+    reversedByDate: reversedByDate,
+    originalDate: originalDate,
+    date: _postingDate(doc['created']),
+    kind: doc['kind'] as String,
+    memo: doc['memo'] as String,
+    party: doc['party_name'] as String?,
+    lines: lines,
+    debits: lines.fold(BigInt.zero, (BigInt n, l) => n + BigInt.from(l.debit)),
+    credits: lines.fold(
+      BigInt.zero,
+      (BigInt n, l) => n + BigInt.from(l.credit),
+    ),
+  );
+}, exclusive: false);

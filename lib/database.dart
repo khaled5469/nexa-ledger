@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
+import 'manual_journal.dart';
 
 /// The real company and isolated demo use exactly the same current schema.
 Future<Database> openNexaDatabase(
@@ -11,7 +12,7 @@ Future<Database> openNexaDatabase(
   return (factory ?? databaseFactory).openDatabase(
     path,
     options: OpenDatabaseOptions(
-      version: 11,
+      version: 12,
       singleInstance: singleInstance,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
       onUpgrade: (db, old, next) async {
@@ -25,6 +26,7 @@ Future<Database> openNexaDatabase(
         if (old < 9) await migrateProductDetails(db);
         if (old < 10) await migrateProductDates(db);
         if (old < 11) await migrateProductReferencePrices(db);
+        if (old < 12) await migrateManualJournals(db);
       },
       onCreate: (db, version) async {
         await db.execute(
@@ -40,6 +42,7 @@ Future<Database> openNexaDatabase(
         await migrateProductDetails(db);
         await migrateProductDates(db);
         await migrateProductReferencePrices(db);
+        await migrateManualJournals(db);
       },
     ),
   );

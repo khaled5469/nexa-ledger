@@ -2,44 +2,46 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexaledger/ledger.dart';
+import 'package:nexaledger/manual_journal.dart';
 import 'package:nexaledger/report_data.dart';
 import 'package:nexaledger/restore.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<Database> makeTradeDb(
   String path, {
-  int version = 11,
+  int version = 12,
   DatabaseFactory? factory,
-}) =>
-    (factory ?? databaseFactoryFfi).openDatabase(
-      path,
-      options: OpenDatabaseOptions(
-        version: version,
-        singleInstance: false,
-        onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
-        onCreate: (db, _) async {
-          await db.execute(
-            'CREATE TABLE company(id INTEGER PRIMARY KEY CHECK(id=1),name TEXT NOT NULL)',
-          );
-          await migrateLedger(db);
-          await migrateCashOperations(db);
-          await migrateCashReversals(db);
-          await migrateStockCounts(db);
-          await migrateOpeningBalances(db);
-          await migrateSettlementReversals(db);
-          if (version >= 8) await migrateTradeReversals(db);
-          if (version >= 9) await migrateProductDetails(db);
-          if (version >= 10) await migrateProductDates(db);
-          if (version >= 11) await migrateProductReferencePrices(db);
-        },
-        onUpgrade: (db, old, next) async {
-          if (old < 8 && next >= 8) await migrateTradeReversals(db);
-          if (old < 9 && next >= 9) await migrateProductDetails(db);
-          if (old < 10 && next >= 10) await migrateProductDates(db);
-          if (old < 11 && next >= 11) await migrateProductReferencePrices(db);
-        },
-      ),
-    );
+}) => (factory ?? databaseFactoryFfi).openDatabase(
+  path,
+  options: OpenDatabaseOptions(
+    version: version,
+    singleInstance: false,
+    onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
+    onCreate: (db, _) async {
+      await db.execute(
+        'CREATE TABLE company(id INTEGER PRIMARY KEY CHECK(id=1),name TEXT NOT NULL)',
+      );
+      await migrateLedger(db);
+      await migrateCashOperations(db);
+      await migrateCashReversals(db);
+      await migrateStockCounts(db);
+      await migrateOpeningBalances(db);
+      await migrateSettlementReversals(db);
+      if (version >= 8) await migrateTradeReversals(db);
+      if (version >= 9) await migrateProductDetails(db);
+      if (version >= 10) await migrateProductDates(db);
+      if (version >= 11) await migrateProductReferencePrices(db);
+      if (version >= 12) await migrateManualJournals(db);
+    },
+    onUpgrade: (db, old, next) async {
+      if (old < 8 && next >= 8) await migrateTradeReversals(db);
+      if (old < 9 && next >= 9) await migrateProductDetails(db);
+      if (old < 10 && next >= 10) await migrateProductDates(db);
+      if (old < 11 && next >= 11) await migrateProductReferencePrices(db);
+      if (old < 12 && next >= 12) await migrateManualJournals(db);
+    },
+  ),
+);
 
 void main() {
   sqfliteFfiInit();
@@ -94,9 +96,7 @@ void main() {
         reason: 'Correct erroneous posting',
       );
 
-  test(
-      'cash sale restores exact non-divisible original costs across repeated lines and zero-cost products',
-      () async {
+  test('cash sale restores exact non-divisible original costs across repeated lines and zero-cost products', () async {
     final beforeP = await stock(p), beforeQ = await stock(q);
     final sale = await ledger.trade(
       sale: true,
@@ -156,9 +156,7 @@ void main() {
       throwsStateError,
     );
   });
-  test(
-      'credit sale and credit purchase restore outstanding; cash purchase reversal restores stock',
-      () async {
+  test('credit sale and credit purchase restore outstanding; cash purchase reversal restores stock', () async {
     final sale = await ledger.trade(
       sale: true,
       credit: true,
@@ -192,9 +190,7 @@ void main() {
     expect(docs.first['reverses_id'], cash);
     expect(docs[1]['reversed_by'], docs.first['id']);
   });
-  test(
-      'rejects stale amount, party and credit, insufficient outstanding, later trade and stock count, including reversed later trade',
-      () async {
+  test('rejects stale amount, party and credit, insufficient outstanding, later trade and stock count, including reversed later trade', () async {
     final purchase = await ledger.trade(
       sale: false,
       credit: true,
@@ -238,8 +234,7 @@ void main() {
     await expectLater(reverse(cash, false, false, null, 100), throwsStateError);
     expect((await db.query('trade_reversals')).length, 1);
   });
-  test('rolls back reversal document and journal if stock update fails',
-      () async {
+  test('rolls back reversal document and journal if stock update fails', () async {
     final sale = await ledger.trade(
       sale: true,
       credit: false,
@@ -287,9 +282,7 @@ void main() {
       expect(await db.query('trade_reversals'), isEmpty);
     },
   );
-  test(
-      'v7 migration, v9 backup restore, and tampered link/journal/replayed latest-touch rejection',
-      () async {
+  test('v7 migration, v9 backup restore, and tampered link/journal/replayed latest-touch rejection', () async {
     final dir = await Directory.systemTemp.createTemp('trade-reversal-');
     final path = '${dir.path}/old.db';
     final old = await makeTradeDb(path, version: 7);
@@ -384,9 +377,7 @@ void main() {
       await dir.delete(recursive: true);
     }
   });
-  test(
-      'backup rejects a fabricated reversal after subsequent stock activity despite balanced amounts',
-      () async {
+  test('backup rejects a fabricated reversal after subsequent stock activity despite balanced amounts', () async {
     final dir = await Directory.systemTemp.createTemp('trade-latest-');
     final path = '${dir.path}/test.db', source = await makeTradeDb(path);
     try {

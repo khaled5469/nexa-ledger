@@ -347,7 +347,7 @@ Future<Database> openAgricultureDemo({
 
 /// Use the application's ordinary validated posting APIs. Backdate only the
 /// newly created synthetic records on the private, disposable demo database;
-/// there is deliberately no backdating capability on the real ledger.
+/// trade APIs do not provide backdating on the real ledger.
 Future<void> _seed(Database db, DateTime now) async {
   final ledger = Ledger(db),
       master = MasterData(db),

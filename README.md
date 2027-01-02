@@ -1,7 +1,7 @@
 # NexaLedger
 Offline-first Android business management and wholesale accounting development preview. See [status and roadmap](docs/STATUS.md).
 
-Install Flutter, run `flutter pub get`, `flutter analyze lib`, and `flutter test`. CI creates the Android platform scaffold and builds a development APK. Use sample data only; verified v2/v3/v4/v5/v6/v7/v8/v9/v10 backup restore is in development; production security remains incomplete.
+Install Flutter, run `flutter pub get`, `flutter analyze lib`, and `flutter test`. CI creates the Android platform scaffold and builds a development APK. Use sample data only; verified v2/v3/v4/v5/v6/v7/v8/v9/v10/v11/v12 backup restore is in development; production security remains incomplete.
 
 The company home shows posted cash, month's sales and profit/loss to date, receivables, payables and inventory book value. Stock count and out-of-stock count reflect the current product records. The overview refreshes when you return from a module; search by name/SKU, contact/phone, or posted document/date/party. Search is local and never changes underlying records.
 
@@ -27,3 +27,5 @@ Trade posting safety: the basket is copied before posting, all monetary and stoc
 Development build 35: approved launcher-blue light/dark theme and native floating Workspace menu replace reliance on fixed navigation; the menu is disabled during busy transactions and confirms leaving open workflows. All existing module routes, optional local passphrase, backups, dated record labels and stable references remain available. Searchable product picker, grouped basket, explicit review and atomic stale-stock/party guards protect sales and purchases; actual posted balances drive dashboard, contact summaries and finance hub. Same schema v10.
 
 Development build 39: Inventory opens Add stock, showing current quantity, editable actual buying price, selling price (locked after any posted sale), and projected new stock before explicit confirmation. A restock is a normal reviewed cash or credit purchase with exact carrying value and linked balanced journal; recorded historic sales and cost of goods are unchanged. Physical verification counts remain a separate workflow.
+
+Manual journals (schema v12): Accounting → New manual journal records a dated, described, balanced entry after reviewing the exact debits and credits. Only Cash, Owner capital, Owner drawings and Operating expenses are eligible; use dedicated Sales, Purchases, Inventory and Contacts workflows for control accounts. Select a past accounting date or today; a reversal posts the exact opposite today, retains the original and reason, and is allowed only once. Open the posting through an account history to review or reverse it. Journals do not themselves transfer money, and cash lines must represent actual recorded cash. Restore validates each line and its reversal; v11 and older backups remain supported.
