@@ -1,0 +1,24 @@
+name: Publish verified APK
+on:
+  push:
+    branches: [apk-release-build40]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo 'd5a1bf4da53c1eb9db8275faf992873719a48df11e23be7498610edc4817a5f3  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo 'c152d9e43a68147192fa36ed915670824480836332bd758e1d3b8a7899a7f0d4  NexaLedger.apk' | sha256sum -c -
+          gh release create development-40 NexaLedger.apk -R "$GH_REPO" --target d5d1af79aa9218132508ee3927a186824e11cb25 --title 'NexaLedger development build 40 (0.1.20)' --notes 'Reviewed dated manual journals restricted to four eligible nontrade accounts; exact balanced postings, once-only full reversals, preserved original history and compatible v11 backup migration to v12. 116 tests passed twice. Export a private backup before updating; actual phone install unverified.' --latest
