@@ -1,0 +1,24 @@
+name: Publish verified APK
+on:
+  push:
+    branches: [apk-release-build38]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and publish exact signed APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = khaled5469/nexa-ledger
+          cd release-assets
+          cat part-000 part-001 part-002 part-003 part-004 part-005 part-006 > NexaLedger.apk.gz
+          echo '35bc653e3f46138997b2825a3bfe64bf1e344b31b947f69a49fef0ea7d6df501  NexaLedger.apk.gz' | sha256sum -c -
+          gzip -dc NexaLedger.apk.gz > NexaLedger.apk
+          echo '69ce9a3869c71e00bfc01a826ee47797e5855cf26f750d9c0a25ef2ab7891214  NexaLedger.apk' | sha256sum -c -
+          gh release create development-38 NexaLedger.apk -R "$GH_REPO" --target f5884ae802b02d512adf83d4060b65f45dfd7c0d --title 'NexaLedger development build 38 (0.1.18)' --notes 'Safe company reset with verified backup, typed RESET and five-second countdown, exact date-first account ledger and linked existing audited workflows. 106 tests passed twice. Export a private backup before update; actual phone install unverified.' --latest
