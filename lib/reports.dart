@@ -4,7 +4,6 @@ import 'workspace_ui.dart';
 
 import 'package:sqflite/sqflite.dart';
 
-import 'ledger.dart';
 import 'report_data.dart';
 import 'report_charts.dart';
 
@@ -214,7 +213,8 @@ class _ReportsPageState extends State<ReportsPage> {
                     ShopPerformanceCard(months: s.closedMonths),
                   if (!p.reconciles || !c.reconciles)
                     const Text(
-                        'WARNING: Some chart data is unavailable because the journal does not reconcile.'),
+                      'WARNING: Some chart data is unavailable because the journal does not reconcile.',
+                    ),
                   heading('Profit and loss · selected period'),
                   Card(
                     color: Theme.of(context).colorScheme.primaryContainer,
@@ -257,7 +257,10 @@ class _ReportsPageState extends State<ReportsPage> {
                           'Selected posting period · Revenues, costs and results are net of reversals.',
                       entries: [
                         ReportBarEntry(
-                            'Sales revenue', revenue, colors.primary),
+                          'Sales revenue',
+                          revenue,
+                          colors.primary,
+                        ),
                         ReportBarEntry(
                           'Cost of goods sold',
                           -cost,
@@ -265,7 +268,7 @@ class _ReportsPageState extends State<ReportsPage> {
                         ),
                         ReportBarEntry(
                           'Operating expenses',
-                          -p.balance('6000'),
+                          -p.operatingExpenses,
                           colors.tertiary,
                         ),
                         ReportBarEntry(
@@ -285,7 +288,15 @@ class _ReportsPageState extends State<ReportsPage> {
                   line('Sales revenue', revenue),
                   line('Cost of goods sold', cost),
                   line('Gross profit', gross),
-                  line('Operating expenses', p.balance('6000')),
+                  line('Operating expenses', p.operatingExpenses),
+                  if (p.custom.isNotEmpty) ...[
+                    const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 12),
+                        child: Text('Operating expense breakdown')),
+                    line('General operating expenses', p.balance('6000')),
+                    for (final a in p.custom)
+                      line('${a.code} · ${a.name}', p.balance(a.code)),
+                  ],
                   line('Inventory count loss / (gain)', p.balance('6100')),
                   line('Net operating result (before tax)', p.operatingResult),
                   const Text(
@@ -305,7 +316,10 @@ class _ReportsPageState extends State<ReportsPage> {
                           colors.primary,
                         ),
                         ReportBarEntry(
-                            'Cash paid', -s.cashPaid, colors.tertiary),
+                          'Cash paid',
+                          -s.cashPaid,
+                          colors.tertiary,
+                        ),
                         ReportBarEntry(
                           'Net cash movement',
                           s.cashMovement,
@@ -325,7 +339,7 @@ class _ReportsPageState extends State<ReportsPage> {
                   const Divider(),
                   heading('Trial balance · cumulative'),
                   Text(endLabel),
-                  for (final a in accounts.entries)
+                  for (final a in c.accountNames.entries)
                     line(a.value, c.balance(a.key)),
                   line('Journal debits', c.debits),
                   line('Journal credits', c.credits),
@@ -344,7 +358,10 @@ class _ReportsPageState extends State<ReportsPage> {
                           'Cumulative balances; payables shown as a deduction for comparison.',
                       entries: [
                         ReportBarEntry(
-                            'Cash', c.balance('1000'), colors.primary),
+                          'Cash',
+                          c.balance('1000'),
+                          colors.primary,
+                        ),
                         ReportBarEntry(
                           'Receivables',
                           c.balance('1100'),

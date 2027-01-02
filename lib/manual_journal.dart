@@ -1,8 +1,18 @@
 import 'package:sqflite/sqflite.dart';
 
+import 'custom_accounts.dart';
+
 /// Manual journals deliberately cannot alter any trade, stock, or contact
 /// control account. The cash account represents actual recorded cash only.
 const manualJournalAccounts = {'1000', '3000', '3100', '6000'};
+Set<String> eligibleManualAccounts(
+  Iterable<CustomExpenseAccount> custom, {
+  bool includeArchived = false,
+}) => {
+  ...manualJournalAccounts,
+  for (final a in custom)
+    if (includeArchived || !a.archived) a.code,
+};
 const manualJournalKinds = ['manual_journal', 'manual_journal_reversal'];
 const manualJournalLimit = 999999999;
 
@@ -43,11 +53,14 @@ class ManualJournalLine {
 
 /// Shared by posting and restore. No netting of duplicates; each row must
 /// contain one positive side. Exact integer sen only, no floating arithmetic.
-int validateManualJournal(Iterable<ManualJournalLine> lines) {
+int validateManualJournal(
+  Iterable<ManualJournalLine> lines, {
+  Set<String> eligible = manualJournalAccounts,
+}) {
   final codes = <String>{};
   var debit = BigInt.zero, credit = BigInt.zero;
   for (final l in lines) {
-    if (!manualJournalAccounts.contains(l.account) ||
+    if (!eligible.contains(l.account) ||
         !codes.add(l.account) ||
         l.debit < 0 ||
         l.credit < 0 ||
@@ -98,6 +111,7 @@ class ManualJournalReview {
     this.total,
     this.originalId,
     this._original,
+    this._custom,
   );
   final Database _db;
   final Map<String, Object?> _company;
@@ -108,6 +122,8 @@ class ManualJournalReview {
   final int total;
   final int? originalId;
   final Map<String, Object?>? _original;
+  final List<CustomExpenseAccount> _custom;
+  Map<String, String> get names => chartNames(_custom);
   bool _attempted = false;
 
   static bool _same(Map<String, Object?> a, Map<String, Object?> b) =>
@@ -137,11 +153,15 @@ class ManualJournalReview {
     required List<ManualJournalLine> lines,
   }) async {
     final copy = List<ManualJournalLine>.unmodifiable(lines),
-        total = validateManualJournal(copy),
         note = manualJournalMemo(memo),
         stamp = _postingDate(date, DateTime.now());
-    return db.transaction(
-      (tx) async => ManualJournalReview._(
+    return db.transaction((tx) async {
+      final custom = await readCustomExpenses(tx);
+      final total = validateManualJournal(
+        copy,
+        eligible: eligibleManualAccounts(custom),
+      );
+      return ManualJournalReview._(
         db,
         await _companyRow(tx),
         await _latestRow(tx),
@@ -151,8 +171,9 @@ class ManualJournalReview {
         total,
         null,
         null,
-      ),
-    );
+        custom,
+      );
+    });
   }
 
   static Future<ManualJournalReview> prepareReversal(
@@ -165,8 +186,10 @@ class ManualJournalReview {
   }) async {
     final note = manualJournalMemo(reason),
         copy = List<ManualJournalLine>.unmodifiable(expectedLines);
-    validateManualJournal(copy);
     return db.transaction((tx) async {
+      final custom = await readCustomExpenses(tx),
+          eligible = eligibleManualAccounts(custom, includeArchived: true);
+      validateManualJournal(copy, eligible: eligible);
       final originals = await tx.query(
         'documents',
         where: 'id=? AND kind=?',
@@ -191,7 +214,7 @@ class ManualJournalReview {
         where: 'document_id=?',
         whereArgs: [originalId],
       )).map(ManualJournalLine.read).toList();
-      final total = validateManualJournal(entries);
+      final total = validateManualJournal(entries, eligible: eligible);
       if (original['total'] != total || !matchingManualLines(copy, entries))
         throw StateError('Original journal changed. Review again.');
       final now = DateTime.now().toUtc();
@@ -207,6 +230,7 @@ class ManualJournalReview {
         total,
         originalId,
         original,
+        custom,
       );
     });
   }
@@ -216,6 +240,13 @@ class ManualJournalReview {
     _attempted = true;
     return _db.transaction((tx) async {
       final latest = await _latestRow(tx);
+      final custom = await readCustomExpenses(tx);
+      if (!sameCustomExpenses(custom, _custom))
+        throw StateError('Chart changed. Review again.');
+      final eligible = eligibleManualAccounts(
+        custom,
+        includeArchived: originalId != null,
+      );
       if (!_same(_company, await _companyRow(tx)) ||
           latest.length != _latest.length ||
           (latest.isNotEmpty && !_same(latest.single, _latest.single)))
@@ -239,11 +270,11 @@ class ManualJournalReview {
           where: 'document_id=?',
           whereArgs: [originalId],
         )).map(ManualJournalLine.read).toList();
-        if (validateManualJournal(actual) != total ||
+        if (validateManualJournal(actual, eligible: eligible) != total ||
             !matchingManualLines(actual, lines.map((l) => l.reversed).toList()))
           throw StateError('Original journal changed.');
       }
-      if (validateManualJournal(lines) != total)
+      if (validateManualJournal(lines, eligible: eligible) != total)
         throw StateError('Journal does not reconcile.');
       final id = await tx.insert('documents', {
         'kind': originalId == null

@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:sqflite/sqflite.dart';
 import 'ledger.dart';
 import 'manual_journal.dart';
+import 'custom_accounts.dart';
 
 /// Reads only the known, versioned tables from a private SQLite backup.
 /// Nothing is executed from the backup's schema or written to the live DB
@@ -22,6 +23,7 @@ class RestoreSnapshot {
     'product_details':['id','category','brand','barcode','unit','description','reorder_level'],
     'product_dates':['id','created_at','updated_at'],
     'product_reference_prices':['id','buying_price'],
+    'custom_expense_accounts':customExpenseColumns,
     'documents':['id','kind','party_id','created','total','credit','memo'],
     'document_lines':['id','document_id','product_id','qty','unit_price','cost'],
     'journal':['id','document_id','account','debit','credit'],
@@ -32,7 +34,7 @@ class RestoreSnapshot {
     'trade_reversals':['id','original_id'],
     'manual_journal_reversals':['id','original_id'],
   };
-  static const limits = {'company':1,'parties':20000,'products':20000,'product_details':20000,'product_dates':20000,'product_reference_prices':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000,'manual_journal_reversals':100000};
+  static const limits = {'company':1,'parties':20000,'products':20000,'product_details':20000,'product_dates':20000,'product_reference_prices':20000,'documents':100000,'document_lines':300000,'journal':400000,'cash_reversals':100000,'stock_counts':100000,'opening_stock':1000,'settlement_reversals':100000,'trade_reversals':100000,'manual_journal_reversals':100000,'custom_expense_accounts':99};
 
   static Future<RestoreSnapshot> read(String path,{DatabaseFactory? factory}) async {
     final size=await File(path).length();
@@ -40,16 +42,16 @@ class RestoreSnapshot {
     final db=await (factory??databaseFactory).openDatabase(path,options:OpenDatabaseOptions(readOnly:true,singleInstance:false));
     try {
       final version=await db.getVersion();
-      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10&&version!=11&&version!=12)throw const FormatException('Only NexaLedger v2–v12 database backups are supported.');
+      if(version!=2&&version!=3&&version!=4&&version!=5&&version!=6&&version!=7&&version!=8&&version!=9&&version!=10&&version!=11&&version!=12&&version!=13)throw const FormatException('Only NexaLedger v2–v13 database backups are supported.');
       final schemas=await db.rawQuery("SELECT name,type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'");
       final tableNames=schemas.where((r)=>r['type']=='table'&&r['name']!='android_metadata').map((r)=>r['name']).toSet();
-      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')&&(version>=9||name!='product_details')&&(version>=10||name!='product_dates')&&(version>=11||name!='product_reference_prices')&&(version>=12||name!='manual_journal_reversals')).toSet();
+      final expectedTables=columns.keys.where((name)=>(version>=4||name!='cash_reversals')&&(version>=5||name!='stock_counts')&&(version>=6||name!='opening_stock')&&(version>=7||name!='settlement_reversals')&&(version>=8||name!='trade_reversals')&&(version>=9||name!='product_details')&&(version>=10||name!='product_dates')&&(version>=11||name!='product_reference_prices')&&(version>=12||name!='manual_journal_reversals')&&(version>=13||name!='custom_expense_accounts')).toSet();
       if(tableNames.length!=expectedTables.length||!tableNames.containsAll(expectedTables)||schemas.any((r)=>r['type']=='trigger'||r['type']=='view'))throw const FormatException('Backup contains an unsupported database schema.');
       final integrity=await db.rawQuery('PRAGMA integrity_check');
       if(integrity.length!=1||integrity.single.values.single!='ok'||(await db.rawQuery('PRAGMA foreign_key_check')).isNotEmpty)throw const FormatException('Backup integrity check failed.');
       final data=<String,List<Map<String,Object?>>>{};
       for(final entry in columns.entries){
-        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)||(entry.key=='product_details'&&version<9)||(entry.key=='product_dates'&&version<10)||(entry.key=='product_reference_prices'&&version<11)||(entry.key=='manual_journal_reversals'&&version<12)){data[entry.key]=[];continue;}
+        if((entry.key=='cash_reversals'&&version<4)||(entry.key=='stock_counts'&&version<5)||(entry.key=='opening_stock'&&version<6)||(entry.key=='settlement_reversals'&&version<7)||(entry.key=='trade_reversals'&&version<8)||(entry.key=='product_details'&&version<9)||(entry.key=='product_dates'&&version<10)||(entry.key=='product_reference_prices'&&version<11)||(entry.key=='manual_journal_reversals'&&version<12)||(entry.key=='custom_expense_accounts'&&version<13)){data[entry.key]=[];continue;}
         final names=entry.key=='documents'&&version==2?entry.value.where((v)=>v!='memo').toList():entry.value;
         final info=await db.rawQuery('PRAGMA table_info(${entry.key})');
         if(info.length!=names.length||!info.map((r)=>r['name']).toSet().containsAll(names))throw const FormatException('Backup table schema does not match.');
@@ -71,6 +73,9 @@ class RestoreSnapshot {
       for(final r in rows){if(!positive(r['id'])||!ids.add(r['id']))fail();}
     }
     for(final r in tables['company']!){if(r['id']!=1||!text(r['name'],max:500))fail();}
+    final custom=CustomExpenseAccount.validateRows(tables['custom_expense_accounts']!);
+    if(custom.isNotEmpty&&(version<13||tables['company']!.length!=1))fail();
+    final manualEligible=eligibleManualAccounts(custom,includeArchived:true);
     final partiesById={for(final r in tables['parties']!)r['id']:r};
     for(final r in partiesById.values){if(!['customer','supplier'].contains(r['kind'])||!text(r['name'],max:500)||!text(r['phone'],max:250,blank:true))fail();}
     final productsById={for(final r in tables['products']!)r['id']:r},skus=<Object?>{};
@@ -285,7 +290,7 @@ class RestoreSnapshot {
       switch(r['kind']){
         case 'manual_journal': case 'manual_journal_reversal':
           final lines=manualRows[key]??[];
-          try {if(validateManualJournal(lines)!=r['total'])fail();}catch(_){fail();}
+          try {if(validateManualJournal(lines,eligible:manualEligible)!=r['total'])fail();}catch(_){fail();}
           if(r['kind']=='manual_journal_reversal'){
             final original=manualRows[manualSources[key]]??[];
             if(!matchingManualLines(original.map((l)=>l.reversed).toList(),lines))fail();
@@ -338,7 +343,8 @@ class RestoreSnapshot {
       if(version<10&&tables['product_dates']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring dated products.');
       if(version<11&&tables['product_reference_prices']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring buying reference prices.');
       if(version<12&&(tables['manual_journal_reversals']!.isNotEmpty||tables['documents']!.any((r)=>manualJournalKinds.contains(r['kind']))))throw const FormatException('Update NexaLedger before restoring manual journals.');
-      final active=columns.keys.where((t)=>(version>=9||t!='product_details')&&(version>=10||t!='product_dates')&&(version>=11||t!='product_reference_prices')&&(version>=12||t!='manual_journal_reversals')).toList();
+      if(version<13&&tables['custom_expense_accounts']!.isNotEmpty)throw const FormatException('Update NexaLedger before restoring custom expense accounts.');
+      final active=columns.keys.where((t)=>(version>=9||t!='product_details')&&(version>=10||t!='product_dates')&&(version>=11||t!='product_reference_prices')&&(version>=12||t!='manual_journal_reversals')&&(version>=13||t!='custom_expense_accounts')).toList();
       for(final table in active.reversed) {await tx.delete(table);}
       for(final table in active){
         for(final row in tables[table]!) {await tx.insert(table,row);}

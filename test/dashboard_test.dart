@@ -48,9 +48,14 @@ class SearchDatabase implements Database {
 
 class HomeTransaction implements Transaction {
   @override
+  Future<List<Map<String,Object?>>> query(String table,{bool? distinct,List<String>? columns,String? where,List<Object?>? whereArgs,String? groupBy,String? having,String? orderBy,int? limit,int? offset})async {
+    if(table!='custom_expense_accounts')throw StateError('Unexpected dashboard fixture query: $table');
+    return [];
+  }
+  @override
   Future<List<Map<String, Object?>>> rawQuery(String sql,
           [List<Object?>? arguments]) async =>
-      sql.contains('COUNT(*)')
+      sql=='PRAGMA user_version' ? [{'user_version':13}] : sql.contains('COUNT(*)')
           ? [
               {'products': 2, 'empty': 1}
             ]

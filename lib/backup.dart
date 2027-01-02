@@ -160,7 +160,7 @@ class _BackupPageState extends State<BackupPage>{
       await WidgetsBinding.instance.endOfFrame;
       if(mounted)Navigator.pop(context,true);
     } catch (_){
-      if(mounted)setState(()=>result=committed?'Backup restored. Return to the home screen to reload the company.':'Restore stopped. Existing records were not replaced. Select an intact NexaLedger v2, v3, v4, v5, v6, v7, v8, v9, v10, v11 or v12 database backup.');
+      if(mounted)setState(()=>result=committed?'Backup restored. Return to the home screen to reload the company.':'Restore stopped. Existing records were not replaced. Select an intact NexaLedger v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12 or v13 database backup.');
     } finally {if(mounted)setState(()=>busy=false);}
   }
 

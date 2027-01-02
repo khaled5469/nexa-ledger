@@ -1,6 +1,7 @@
 import 'package:sqflite/sqflite.dart';
 
-import 'ledger.dart';
+import 'custom_accounts.dart';
+import 'manual_journal.dart';
 
 /// Calendar boundaries use local calendar dates, not a fixed 24-hour duration.
 class ReportRange {
@@ -23,6 +24,10 @@ class ReportRange {
 }
 
 class AccountTotals {
+  AccountTotals({this.custom = const []});
+  final List<CustomExpenseAccount> custom;
+  late final Map<String, String> accountNames = chartNames(custom);
+  late final Set<String> customCodes = {for (final a in custom) a.code};
   final Map<String, BigInt> _net = {};
   BigInt debits = BigInt.zero, credits = BigInt.zero;
   BigInt cashDebits = BigInt.zero, cashCredits = BigInt.zero;
@@ -30,13 +35,15 @@ class AccountTotals {
   bool get reconciles => debits == credits && assets == liabilities + equity;
   BigInt get revenue => -balance('4000');
   BigInt balance(String account) => _net[account] ?? BigInt.zero;
+  BigInt get operatingExpenses =>
+      customCodes.fold(balance('6000'), (sum, code) => sum + balance(code));
   BigInt get operatingResult =>
-      -balance('4000') - balance('5000') - balance('6000') - balance('6100');
+      -balance('4000') - balance('5000') - operatingExpenses - balance('6100');
   BigInt get assets => balance('1000') + balance('1100') + balance('1200');
   BigInt get liabilities => -balance('2000');
   BigInt get equity => -balance('3000') - balance('3100') + operatingResult;
   void add(String account, int debit, int credit) {
-    if (!accounts.containsKey(account) ||
+    if (!accountNames.containsKey(account) ||
         debit < 0 ||
         credit < 0 ||
         (debit == 0 && credit == 0) ||
@@ -51,7 +58,8 @@ class AccountTotals {
       cashDebits += d;
       cashCredits += c;
     }
-    if (const {'4000', '5000', '6000', '6100'}.contains(account)) {
+    if (const {'4000', '5000', '6000', '6100'}.contains(account) ||
+        customCodes.contains(account)) {
       hasOperatingEntries = true;
     }
   }
@@ -95,9 +103,10 @@ Future<ReportSnapshot> readReport(
   ReportRange? range, {
   DateTime? performanceAsOf,
 }) async {
-  final opening = AccountTotals(),
-      period = AccountTotals(),
-      closing = AccountTotals();
+  final custom = await readCustomExpenses(tx);
+  final opening = AccountTotals(custom: custom),
+      period = AccountTotals(custom: custom),
+      closing = AccountTotals(custom: custom);
   var cursor = 0;
   var openingSetupCash = BigInt.zero;
   final asOf = performanceAsOf?.toLocal();
@@ -107,7 +116,9 @@ Future<ReportSnapshot> readReport(
   final monthTotals = <DateTime, AccountTotals>{
     if (asOf != null)
       for (var offset = 6; offset >= 1; offset--)
-        DateTime(asOf.year, asOf.month - offset, 1): AccountTotals(),
+        DateTime(asOf.year, asOf.month - offset, 1): AccountTotals(
+          custom: custom,
+        ),
   };
   DateTime? firstPostingDay;
   while (true) {
@@ -127,6 +138,11 @@ Future<ReportSnapshot> readReport(
       final account = row['account'] as String,
           debit = row['debit'] as int,
           credit = row['credit'] as int;
+      if (period.customCodes.contains(account) &&
+          !manualJournalKinds.contains(row['kind']))
+        throw const FormatException(
+          'Custom expense posting has unsupported document type.',
+        );
       if (asOf != null) {
         final local = dt.toLocal(),
             day = DateTime(local.year, local.month, local.day),
@@ -245,8 +261,10 @@ class ShopPerformance {
         priorSales = previous.revenue,
         priorProfit = previous.result;
     if (priorSales <= BigInt.zero) {
-      return result(ShopStatus.unavailable,
-          'Positive net sales in the previous month are required for a comparison.');
+      return result(
+        ShopStatus.unavailable,
+        'Positive net sales in the previous month are required for a comparison.',
+      );
     }
     final nearBreakEven =
         sales > BigInt.zero && profit.abs() * hundred <= sales * BigInt.two;

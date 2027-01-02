@@ -6,6 +6,7 @@ import 'package:nexaledger/company_reset.dart';
 import 'package:nexaledger/database.dart';
 import 'package:nexaledger/ledger.dart';
 import 'package:nexaledger/manual_journal.dart';
+import 'package:nexaledger/custom_accounts.dart';
 import 'package:nexaledger/master_data.dart';
 import 'package:nexaledger/restore.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -73,8 +74,9 @@ Future<Database> resetFixture(Directory dir) async {
     addedUnitCost: 0,
     reason: 'Fixture count adjustment',
   );
+  await CustomExpenseChart(db).create(code: 6001, name: 'Fixture rent');
   const lines = [
-    ManualJournalLine('6000', 100, 0),
+    ManualJournalLine('6001', 100, 0),
     ManualJournalLine('1000', 0, 100),
   ];
   final review = await ManualJournalReview.prepare(
@@ -118,7 +120,7 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  test('verified fresh backup and typed authorization atomically clear full v12; backup restores exact records', () async {
+  test('verified fresh backup and typed authorization atomically clear full v13; backup restores exact records', () async {
     expect(before.values.every((rows) => rows.isNotEmpty), isTrue);
     final lock = await File('${dir.path}/nexaledger-app-lock.json')
         .writeAsString('fixture lock bytes');
@@ -135,7 +137,7 @@ void main() {
       (await companyRows(db)).values.every((rows) => rows.isEmpty),
       isTrue,
     );
-    expect(await db.getVersion(), 12);
+    expect(await db.getVersion(), 13);
     expect(await db.rawQuery('PRAGMA foreign_key_check'), isEmpty);
     expect(await older.file.exists(), isTrue);
     expect(await plan.backup.file.exists(), isTrue);

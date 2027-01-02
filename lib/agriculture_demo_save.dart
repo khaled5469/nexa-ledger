@@ -75,7 +75,7 @@ class AgricultureDemoSave {
       final copy = File('${dir.path}/sample.db');
       await copy.writeAsBytes(bytes, flush: true);
       final snapshot = await RestoreSnapshot.read(copy.path, factory: factory);
-      if (![10, 11, 12].contains(snapshot.version) || snapshot.company != agricultureDemoCompany)
+      if (![10, 11, 12, 13].contains(snapshot.version) || snapshot.company != agricultureDemoCompany)
         throw const FormatException('Unsupported demo data.');
       return AgricultureDemoSave._(snapshot);
     } finally {

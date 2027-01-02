@@ -1,7 +1,7 @@
 # NexaLedger
 Offline-first Android business management and wholesale accounting development preview. See [status and roadmap](docs/STATUS.md).
 
-Install Flutter, run `flutter pub get`, `flutter analyze lib`, and `flutter test`. CI creates the Android platform scaffold and builds a development APK. Use sample data only; verified v2/v3/v4/v5/v6/v7/v8/v9/v10/v11/v12 backup restore is in development; production security remains incomplete.
+Install Flutter, run `flutter pub get`, `flutter analyze lib`, and `flutter test`. CI creates the Android platform scaffold and builds a development APK. Use sample data only; verified v2/v3/v4/v5/v6/v7/v8/v9/v10/v11/v12/v13 backup restore is in development; production security remains incomplete.
 
 The company home shows posted cash, month's sales and profit/loss to date, receivables, payables and inventory book value. Stock count and out-of-stock count reflect the current product records. The overview refreshes when you return from a module; search by name/SKU, contact/phone, or posted document/date/party. Search is local and never changes underlying records.
 
@@ -29,3 +29,5 @@ Development build 35: approved launcher-blue light/dark theme and native floatin
 Development build 39: Inventory opens Add stock, showing current quantity, editable actual buying price, selling price (locked after any posted sale), and projected new stock before explicit confirmation. A restock is a normal reviewed cash or credit purchase with exact carrying value and linked balanced journal; recorded historic sales and cost of goods are unchanged. Physical verification counts remain a separate workflow.
 
 Manual journals (schema v12): Accounting → New manual journal records a dated, described, balanced entry after reviewing the exact debits and credits. Only Cash, Owner capital, Owner drawings and Operating expenses are eligible; use dedicated Sales, Purchases, Inventory and Contacts workflows for control accounts. Select a past accounting date or today; a reversal posts the exact opposite today, retains the original and reason, and is allowed only once. Open the posting through an account history to review or reverse it. Journals do not themselves transfer money, and cash lines must represent actual recorded cash. Restore validates each line and its reversal; v11 and older backups remain supported.
+
+Custom expense accounts (schema v13): Accounting → Manage expense accounts creates a named operating-expense subaccount using a unique code 6001–6099. Its code, name and group are permanent; archiving excludes it from new journals but retains full history and permits exact reversals. All custom expenses roll up into operating result and the balance sheet while remaining separately identifiable in the general ledger and reports. Other account categories and trade control accounts remain fixed.

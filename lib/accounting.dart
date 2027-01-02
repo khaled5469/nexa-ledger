@@ -10,6 +10,7 @@ import 'cash_operations.dart';
 import 'opening_balance.dart';
 import 'manual_journal.dart';
 import 'manual_journal_page.dart';
+import 'custom_accounts_page.dart';
 
 /// The chart is linked to real journal detail and existing audited posting
 /// workflows. Direct journal editing and arbitrary control-account postings
@@ -106,6 +107,13 @@ class _AccountingPageState extends State<AccountingPage> {
               ),
             ),
             const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('manage-expense-accounts'),
+              onPressed: () => open(CustomAccountsPage(db: widget.db)),
+              icon: const Icon(Icons.category_outlined),
+              label: const Text('Manage expense accounts'),
+            ),
+            const SizedBox(height: 12),
             FutureBuilder<LedgerAccountOverview>(
               future: overview,
               builder: (context, s) {
@@ -121,10 +129,9 @@ class _AccountingPageState extends State<AccountingPage> {
                     q = search.text.trim().toLowerCase();
                 final visible = o.accounts
                     .where(
-                      (a) =>
-                          '${a.code} ${accounts[a.code]} ${accountGroups[a.code]}'
-                              .toLowerCase()
-                              .contains(q),
+                      (a) => '${a.code} ${a.name} ${a.group}'
+                          .toLowerCase()
+                          .contains(q),
                     )
                     .toList();
                 return Column(
@@ -171,13 +178,17 @@ class _AccountingPageState extends State<AccountingPage> {
                         child: ListTile(
                           key: ValueKey('ledger-account-${a.code}'),
                           title: Text(
-                            '${a.code} · ${accounts[a.code]}',
+                            '${a.code} · ${a.name}',
                             style: const TextStyle(fontWeight: FontWeight.w700),
                           ),
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(accountGroups[a.code] ?? 'Account'),
+                              Text(
+                                a.custom?.archived == true
+                                    ? 'Expenses · Archived'
+                                    : a.group,
+                              ),
                               Text(
                                 ledgerBalanceText(a.net),
                                 style: Theme.of(context).textTheme.titleMedium,
@@ -194,7 +205,12 @@ class _AccountingPageState extends State<AccountingPage> {
                           ),
                           trailing: const Icon(Icons.chevron_right),
                           onTap: () => open(
-                              AccountHistoryPage(db: widget.db, code: a.code)),
+                            AccountHistoryPage(
+                              db: widget.db,
+                              code: a.code,
+                              name: a.name,
+                            ),
+                          ),
                         ),
                       ),
                   ],
@@ -209,7 +225,13 @@ class _AccountingPageState extends State<AccountingPage> {
 enum _LedgerPeriod { all, month, year }
 
 class AccountHistoryPage extends StatefulWidget {
-  const AccountHistoryPage({super.key, required this.db, required this.code});
+  const AccountHistoryPage({
+    super.key,
+    required this.db,
+    required this.code,
+    this.name,
+  });
+  final String? name;
   final Database db;
   final String code;
   @override
@@ -238,7 +260,7 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-          title: Text(accounts[widget.code] ?? 'Account'),
+          title: Text(widget.name ?? accounts[widget.code] ?? 'Account'),
           actions: [
             IconButton(
               tooltip: 'Refresh account',
@@ -262,7 +284,10 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                     children: [
                       NexaPageIntro(
                         kicker: 'Ledger / ${widget.code}',
-                        title: accounts[widget.code] ?? 'Account',
+                        title: h?.custom?.name ??
+                            widget.name ??
+                            accounts[widget.code] ??
+                            'Account',
                         subtitle:
                             'Posted debit, credit and running balance by actual posting date.',
                       ),
@@ -334,9 +359,11 @@ class _AccountHistoryPageState extends State<AccountHistoryPage> {
                           subtitle: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(manualJournalKinds.contains(p.kind)
-                                  ? manualDate(p.date)
-                                  : recordDate(p.date)),
+                              Text(
+                                manualJournalKinds.contains(p.kind)
+                                    ? manualDate(p.date)
+                                    : recordDate(p.date),
+                              ),
                               if (p.party != null) Text(p.party!),
                               if (p.memo.isNotEmpty)
                                 Text(
@@ -498,8 +525,7 @@ class _JournalDocumentPageState extends State<JournalDocumentPage> {
                         ListTile(
                           contentPadding: EdgeInsets.zero,
                           title: Text(
-                            '${line.account} · ${accounts[line.account]}',
-                          ),
+                              '${line.account} · ${d.names[line.account]}'),
                           subtitle: Text(
                             line.debit != 0
                                 ? 'Debit ${money(line.debit)}'

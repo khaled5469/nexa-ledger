@@ -3,13 +3,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nexaledger/ledger.dart';
 import 'package:nexaledger/manual_journal.dart';
+import 'package:nexaledger/custom_accounts.dart';
 import 'package:nexaledger/report_data.dart';
 import 'package:nexaledger/restore.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 Future<Database> makeTradeDb(
   String path, {
-  int version = 12,
+  int version = 13,
   DatabaseFactory? factory,
 }) => (factory ?? databaseFactoryFfi).openDatabase(
   path,
@@ -32,6 +33,7 @@ Future<Database> makeTradeDb(
       if (version >= 10) await migrateProductDates(db);
       if (version >= 11) await migrateProductReferencePrices(db);
       if (version >= 12) await migrateManualJournals(db);
+      if (version >= 13) await migrateCustomExpenses(db);
     },
     onUpgrade: (db, old, next) async {
       if (old < 8 && next >= 8) await migrateTradeReversals(db);
@@ -39,6 +41,7 @@ Future<Database> makeTradeDb(
       if (old < 10 && next >= 10) await migrateProductDates(db);
       if (old < 11 && next >= 11) await migrateProductReferencePrices(db);
       if (old < 12 && next >= 12) await migrateManualJournals(db);
+      if (old < 13 && next >= 13) await migrateCustomExpenses(db);
     },
   ),
 );

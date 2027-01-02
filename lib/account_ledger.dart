@@ -1,6 +1,8 @@
 import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
+import 'custom_accounts.dart';
+import 'manual_journal.dart';
 import 'report_data.dart';
 
 /// General-ledger views are projections of immutable posted journal entries.
@@ -45,7 +47,16 @@ String ledgerBalanceText(BigInt net) => net == BigInt.zero
     : '${reportMoney(net.abs())} ${net.isNegative ? 'Cr' : 'Dr'}';
 
 class LedgerAccountTotal {
-  const LedgerAccountTotal(this.code, this.debit, this.credit, this.lastDate);
+  const LedgerAccountTotal(
+    this.code,
+    this.debit,
+    this.credit,
+    this.lastDate, {
+    this.custom,
+  });
+  final CustomExpenseAccount? custom;
+  String get name => custom?.name ?? accounts[code]!;
+  String get group => custom != null ? 'Expenses' : accountGroups[code]!;
   final String code;
   final BigInt debit, credit;
   final DateTime? lastDate;
@@ -75,10 +86,10 @@ class JournalLineView {
   final int debit, credit;
 }
 
-JournalLineView _line(Map<String, Object?> r) {
+JournalLineView _line(Map<String, Object?> r, Map<String, String> names) {
   final code = r['account'], d = r['debit'], c = r['credit'];
   if (code is! String ||
-      !accounts.containsKey(code) ||
+      !names.containsKey(code) ||
       d is! int ||
       c is! int ||
       d < 0 ||
@@ -97,12 +108,14 @@ DateTime _postingDate(Object? value) {
 
 Future<LedgerAccountOverview> loadLedgerAccountOverview(Database db) =>
     db.transaction((tx) async {
-      final acc = {for (final c in accounts.keys) c: _Accumulator()};
+      final custom = await readCustomExpenses(tx), names = chartNames(custom);
+      final customByCode = {for (final a in custom) a.code: a};
+      final acc = {for (final c in names.keys) c: _Accumulator()};
       var cursor = 0;
       while (true) {
         final rows = await tx.rawQuery(
           '''
-      SELECT j.id,j.account,j.debit,j.credit,d.created FROM journal j
+      SELECT j.id,j.account,j.debit,j.credit,d.created,d.kind FROM journal j
       LEFT JOIN documents d ON d.id=j.document_id
       WHERE j.id>? ORDER BY j.id LIMIT 2000
     ''',
@@ -111,7 +124,12 @@ Future<LedgerAccountOverview> loadLedgerAccountOverview(Database db) =>
         if (rows.isEmpty) break;
         for (final r in rows) {
           cursor = r['id'] as int;
-          final line = _line(r), date = _postingDate(r['created']);
+          final line = _line(r, names), date = _postingDate(r['created']);
+          if (customByCode.containsKey(line.account) &&
+              !manualJournalKinds.contains(r['kind']))
+            throw const FormatException(
+              'Custom expense posting has unsupported document type.',
+            );
           acc[line.account]!.add(line.debit, line.credit, date);
         }
       }
@@ -122,6 +140,7 @@ Future<LedgerAccountOverview> loadLedgerAccountOverview(Database db) =>
             e.value.debit,
             e.value.credit,
             e.value.lastDate,
+            custom: customByCode[e.key],
           ),
       ];
       return LedgerAccountOverview(
@@ -155,7 +174,9 @@ class AccountHistory {
     required this.debit,
     required this.credit,
     required this.entries,
+    this.custom,
   });
+  final CustomExpenseAccount? custom;
   final BigInt opening, debit, credit;
   final List<AccountPosting> entries;
   BigInt get closing => opening + debit - credit;
@@ -175,8 +196,10 @@ Future<AccountHistory> loadAccountHistory(
   String code, {
   ReportRange? range,
 }) {
-  if (!accounts.containsKey(code)) throw ArgumentError('Unknown account');
   return db.transaction((tx) async {
+    final custom = await readCustomExpenses(tx), names = chartNames(custom);
+    if (!names.containsKey(code)) throw ArgumentError('Unknown account');
+    final expense = custom.where((a) => a.code == code).firstOrNull;
     var cursor = 0,
         opening = BigInt.zero,
         debit = BigInt.zero,
@@ -195,10 +218,14 @@ Future<AccountHistory> loadAccountHistory(
       if (rows.isEmpty) break;
       for (final r in rows) {
         cursor = r['id'] as int;
-        final line = _line(r),
+        final line = _line(r, names),
             date = _postingDate(r['created']),
             d = BigInt.from(line.debit),
             c = BigInt.from(line.credit);
+        if (expense != null && !manualJournalKinds.contains(r['kind']))
+          throw const FormatException(
+            'Custom expense posting has unsupported document type.',
+          );
         if (range != null && date.isBefore(range.start)) {
           opening += d - c;
           continue;
@@ -245,6 +272,7 @@ Future<AccountHistory> loadAccountHistory(
       debit: debit,
       credit: credit,
       entries: List.unmodifiable(entries.reversed),
+      custom: expense,
     );
   }, exclusive: false);
 }
@@ -260,7 +288,9 @@ class JournalDocument {
     required this.credits,
     this.reversedByDate,
     this.originalDate,
+    this.names = accounts,
   });
+  final Map<String, String> names;
   final DateTime date;
   final String kind, memo;
   final String? party;
@@ -273,46 +303,56 @@ class JournalDocument {
 Future<JournalDocument> loadJournalDocument(
   Database db,
   int id,
-) => db.transaction((tx) async {
-  final documents = await tx.rawQuery(
-    'SELECT d.created,d.kind,d.memo,p.name AS party_name FROM documents d LEFT JOIN parties p ON p.id=d.party_id WHERE d.id=?',
-    [id],
-  );
-  if (documents.length != 1) throw StateError('Posting no longer available');
-  final doc = documents.single;
-  final rows = await tx.query(
-    'journal',
-    where: 'document_id=?',
-    whereArgs: [id],
-    orderBy: 'id',
-  );
-  final lines = rows.map(_line).toList(growable: false);
-  DateTime? reversedByDate, originalDate;
-  if (doc['kind'] == 'manual_journal' ||
-      doc['kind'] == 'manual_journal_reversal') {
-    final links = await tx.rawQuery(
-      'SELECT o.created AS original_date,r.created AS reversal_date FROM manual_journal_reversals m JOIN documents o ON o.id=m.original_id JOIN documents r ON r.id=m.id WHERE m.original_id=? OR m.id=?',
-      [id, id],
-    );
-    if (links.isNotEmpty) {
-      if (doc['kind'] == 'manual_journal')
-        reversedByDate = _postingDate(links.single['reversal_date']);
-      else
-        originalDate = _postingDate(links.single['original_date']);
-    }
-  }
-  return JournalDocument(
-    reversedByDate: reversedByDate,
-    originalDate: originalDate,
-    date: _postingDate(doc['created']),
-    kind: doc['kind'] as String,
-    memo: doc['memo'] as String,
-    party: doc['party_name'] as String?,
-    lines: lines,
-    debits: lines.fold(BigInt.zero, (BigInt n, l) => n + BigInt.from(l.debit)),
-    credits: lines.fold(
-      BigInt.zero,
-      (BigInt n, l) => n + BigInt.from(l.credit),
-    ),
-  );
-}, exclusive: false);
+) =>
+    db.transaction((tx) async {
+      final documents = await tx.rawQuery(
+        'SELECT d.created,d.kind,d.memo,p.name AS party_name FROM documents d LEFT JOIN parties p ON p.id=d.party_id WHERE d.id=?',
+        [id],
+      );
+      if (documents.length != 1)
+        throw StateError('Posting no longer available');
+      final doc = documents.single;
+      final rows = await tx.query(
+        'journal',
+        where: 'document_id=?',
+        whereArgs: [id],
+        orderBy: 'id',
+      );
+      final custom = await readCustomExpenses(tx), names = chartNames(custom);
+      final lines = rows.map((r) => _line(r, names)).toList(growable: false);
+      if (!manualJournalKinds.contains(doc['kind']) &&
+          lines.any((l) => !accounts.containsKey(l.account)))
+        throw const FormatException(
+          'Custom expense posting has unsupported document type.',
+        );
+      DateTime? reversedByDate, originalDate;
+      if (doc['kind'] == 'manual_journal' ||
+          doc['kind'] == 'manual_journal_reversal') {
+        final links = await tx.rawQuery(
+          'SELECT o.created AS original_date,r.created AS reversal_date FROM manual_journal_reversals m JOIN documents o ON o.id=m.original_id JOIN documents r ON r.id=m.id WHERE m.original_id=? OR m.id=?',
+          [id, id],
+        );
+        if (links.isNotEmpty) {
+          if (doc['kind'] == 'manual_journal')
+            reversedByDate = _postingDate(links.single['reversal_date']);
+          else
+            originalDate = _postingDate(links.single['original_date']);
+        }
+      }
+      return JournalDocument(
+        names: names,
+        reversedByDate: reversedByDate,
+        originalDate: originalDate,
+        date: _postingDate(doc['created']),
+        kind: doc['kind'] as String,
+        memo: doc['memo'] as String,
+        party: doc['party_name'] as String?,
+        lines: lines,
+        debits:
+            lines.fold(BigInt.zero, (BigInt n, l) => n + BigInt.from(l.debit)),
+        credits: lines.fold(
+          BigInt.zero,
+          (BigInt n, l) => n + BigInt.from(l.credit),
+        ),
+      );
+    }, exclusive: false);

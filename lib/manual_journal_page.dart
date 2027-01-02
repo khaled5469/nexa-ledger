@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'ledger.dart';
 import 'manual_journal.dart';
+import 'custom_accounts.dart';
 import 'workspace_ui.dart';
 
 String manualDate(DateTime date) {
@@ -33,7 +34,7 @@ Future<bool> confirmManualJournal(
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 4),
                   child: Text(
-                    '${accounts[l.account]}\n${l.debit > 0 ? 'Debit ${money(l.debit)}' : 'Credit ${money(l.credit)}'}',
+                    '${review.names[l.account]}\n${l.debit > 0 ? 'Debit ${money(l.debit)}' : 'Credit ${money(l.credit)}'}',
                   ),
                 ),
               const Divider(),
@@ -86,6 +87,23 @@ class _ManualJournalPageState extends State<ManualJournalPage> {
   DateTime date = DateTime.now();
   bool busy = false;
   String? error;
+  List<CustomExpenseAccount>? custom;
+  bool chartError = false;
+  @override
+  void initState() {
+    super.initState();
+    loadChart();
+  }
+
+  Future<void> loadChart() async {
+    try {
+      final value = await CustomExpenseChart(widget.db).load();
+      if (mounted) setState(() => custom = value);
+    } catch (_) {
+      if (mounted) setState(() => chartError = true);
+    }
+  }
+
   @override
   void dispose() {
     memo.dispose();
@@ -139,6 +157,8 @@ class _ManualJournalPageState extends State<ManualJournalPage> {
 
   @override
   Widget build(BuildContext context) {
+    final allowed = eligibleManualAccounts(custom ?? const []),
+        names = chartNames(custom ?? const []);
     var debits = BigInt.zero, credits = BigInt.zero;
     for (final l in lines) {
       try {
@@ -204,11 +224,11 @@ class _ManualJournalPageState extends State<ManualJournalPage> {
                     initialValue: line.account,
                     isExpanded: true,
                     items: [
-                      for (final code in manualJournalAccounts)
+                      for (final code in allowed)
                         DropdownMenuItem(
                           value: code,
                           child: Text(
-                            '$code · ${accounts[code]}',
+                            '$code · ${names[code]}',
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -258,16 +278,16 @@ class _ManualJournalPageState extends State<ManualJournalPage> {
                     ),
                 ],
               ),
-            if (lines.length < manualJournalAccounts.length)
+            if (lines.length < allowed.length)
               OutlinedButton.icon(
                 onPressed: busy
                     ? null
                     : () => setState(
                         () => lines.add(
                           _LineInput(
-                            manualJournalAccounts.firstWhere(
+                            allowed.firstWhere(
                               (c) => !lines.any((l) => l.account == c),
-                              orElse: () => manualJournalAccounts.first,
+                              orElse: () => allowed.first,
                             ),
                             true,
                           ),
@@ -293,9 +313,14 @@ class _ManualJournalPageState extends State<ManualJournalPage> {
                 error!,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
+            if (chartError)
+              const Text(
+                'Expense accounts unavailable. Close and reopen the journal.',
+              ),
+            if (custom == null && !chartError) const LinearProgressIndicator(),
             FilledButton(
               key: const Key('review-manual-journal'),
-              onPressed: busy ? null : review,
+              onPressed: busy || custom == null ? null : review,
               child: Text(busy ? 'Please wait…' : 'Review journal'),
             ),
           ],
